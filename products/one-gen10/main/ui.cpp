@@ -91,14 +91,20 @@ void view_marks(int top = 7) {
   }
 }
 
-// Black header bar with white text; the caller's draw colour is restored.
+// Header behind a label. Light theme: a filled bar with the text in paper
+// colour. Dark theme: only a 1 px rule along the bottom, so the inverted frame
+// shows no white bar. The caller sets the draw colour back to 1.
 void header_bar(int x, int y, int w, int h) {
+  if (s_state.settings.dark) {
+    box(x, y + h - 1, w, 1);
+    return;
+  }
   box(x, y, w, h);
   u8g2_SetDrawColor(g(), 0);
 }
 
-// Five cells across the full width, split by 2 px gaps: a black 14 px header
-// with the name and unit, the value centred below.
+// Five cells across the full width, split by 2 px gaps: a 14 px header with
+// the name and unit, the value centred below.
 void reading_strip(int y, const Readings &r, bool fahrenheit) {
   char t[24] = "-", rh[16] = "-", hpa[16] = "-", voc[16] = "-", nox[16] = "-";
   if (r.th_ok) {
@@ -139,8 +145,8 @@ void reading_strip(int y, const Readings &r, bool fahrenheit) {
   }
 }
 
-// CO2 or PM2.5 column: black header (name left, unit right) and the figure
-// centred below.
+// CO2 or PM2.5 column: header (name left, unit right) and the figure centred
+// below.
 void figure_column(int x, int y, int w, int h, const char *label, const char *unit, bool present,
                    bool ok, int value) {
   constexpr int kHeaderH = 16;
@@ -186,7 +192,7 @@ void draw_summary(const Readings &r) {
 }
 
 // One reading, centred, large enough to read across the room, with its level
-// name in white on a black foot band.
+// name in a foot band.
 void draw_glance(const char *label, const char *unit, bool present, bool ok, int value,
                  const char *band) {
   u8g2_SetFont(g(), u8g2_font_helvB14_tf);
@@ -220,8 +226,14 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
   if (!ok) {
     box(M, kFootY, W - 2 * M, 2);
   } else {
-    box(0, kFootY, W, H - kFootY);
-    u8g2_SetDrawColor(g(), 0);
+    // Light theme: filled foot band, level name in paper colour. Dark theme:
+    // a rule above the level name, no band.
+    if (s_state.settings.dark) {
+      box(M, kFootY, W - 2 * M, 2);
+    } else {
+      box(0, kFootY, W, H - kFootY);
+      u8g2_SetDrawColor(g(), 0);
+    }
     char upper[16];
     int i = 0;
     for (; band[i] != '\0' && i < static_cast<int>(sizeof(upper)) - 1; ++i) {
