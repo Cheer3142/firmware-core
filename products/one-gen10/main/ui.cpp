@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_mac.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
 
@@ -276,48 +277,122 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
   u8g2_SetDrawColor(g(), 1);
 }
 
-// One reading over the chosen span: name and current value on top, the line
-// below with the axis limits on the left and the time span along the bottom.
-// scale and offset convert stored values to the shown unit.
-void draw_trend(const char *label, const char *unit, const char *current, const Trend &t,
-                float step, float scale = 1.0f, float offset = 0.0f) {
+// Writes a plot value in the shown unit: one decimal for temperature,
+// otherwise a whole number.
+void format_plot_value(char *out, size_t len, float v, bool temperature) {
+  if (temperature) {
+    ui_model::format_temp(out, len, v);
+  } else {
+    snprintf(out, len, "%.0f", static_cast<double>(v));
+  }
+}
+
+// X axis of a plot span: tick count and the label under each tick (nullptr
+// for none), oldest first.
+struct SpanAxis {
+  int ticks;
+  const char *labels[8];
+};
+constexpr SpanAxis kSpanAxes[kSpanCount] = {
+    {5, {"-1 h", "-45 min", "-30 min", "-15 min", "now"}},
+    {5, {"-24 h", "-18 h", "-12 h", "-6 h", "now"}},
+    {8, {"-7 d", nullptr, "-5 d", nullptr, "-3 d", nullptr, "-1 d", "now"}},
+};
+
+// One reading over the chosen span. Top row: name, (min max) of the span,
+// current value and unit. When the row is too wide the name falls back to
+// short_label, then the brackets drop their words, then they are left out. Below: the line with the axis limits on the left and time ticks
+// along the bottom. scale and offset convert stored values to the shown unit.
+void draw_trend(const char *label, const char *short_label, const char *unit, const char *current,
+                const Trend &t, float step, bool temperature = false, float scale = 1.0f,
+                float offset = 0.0f) {
   home_header();
   constexpr int kLabelBase = kHomeTop + 18;
-  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
-  text(M, kLabelBase, label);
+  float lo = 0;
+  float hi = 0;
+  const bool have_data = t.range(lo, hi);
+  lo = lo * scale + offset;
+  hi = hi * scale + offset;
+
   u8g2_SetFont(g(), u8g2_font_helvB08_tf);
   const int unit_w = text_w(unit);
   text_right(W - M, kLabelBase, unit);
   u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  const int current_w = text_w(current);
   text_right(W - M - unit_w - 3, kLabelBase, current);
+  // Width left for the name, the brackets and the gaps around them.
+  const int room = W - 2 * M - unit_w - 3 - current_w - 6 - 4;
+
+  char stats[2][40] = {"", ""};
+  if (have_data) {
+    char a[12], b[12];
+    format_plot_value(a, sizeof(a), lo, temperature);
+    format_plot_value(b, sizeof(b), hi, temperature);
+    snprintf(stats[0], sizeof(stats[0]), "(min %s max %s)", a, b);
+    snprintf(stats[1], sizeof(stats[1]), "(%s-%s)", a, b);
+  }
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  const int label_w = text_w(label);
+  const int short_w = text_w(short_label);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  const int stats_w[2] = {text_w(stats[0]), text_w(stats[1])};
+  const char *name = short_label;
+  int name_w = short_w;
+  const char *shown = nullptr;
+  if (label_w + stats_w[0] <= room) {
+    name = label;
+    name_w = label_w;
+    shown = stats[0];
+  } else if (short_w + stats_w[0] <= room) {
+    shown = stats[0];
+  } else if (short_w + stats_w[1] <= room) {
+    shown = stats[1];
+  }
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  text(M, kLabelBase, name);
+  if (shown != nullptr) {
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+    text(M + name_w + 4, kLabelBase, shown);
+  }
 
   constexpr int kX0 = 30;
   constexpr int kX1 = W - M - 1;
   constexpr int kY0 = kLabelBase + 6;
-  constexpr int kY1 = 107;
+  constexpr int kY1 = 109; // axis 2 px above the time labels
   u8g2_DrawVLine(g(), kX0, kY0, kY1 - kY0 + 1);
   u8g2_DrawHLine(g(), kX0, kY1, kX1 - kX0 + 1);
   for (int x = kX0 + 4; x <= kX1; x += 4) {
     u8g2_DrawPixel(g(), x, kY0);
     u8g2_DrawPixel(g(), x, (kY0 + kY1) / 2);
   }
-  static constexpr const char *kStart[kSpanCount] = {"-1 h", "-24 h", "-7 d", "-30 d"};
-  static constexpr const char *kMiddle[kSpanCount] = {"-30 min", "-12 h", "-3.5 d", "-15 d"};
-  const int span = s_state.settings.span_idx % kSpanCount;
+  const SpanAxis &axis = kSpanAxes[s_state.settings.span_idx % kSpanCount];
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text(kX0, H - 2, kStart[span]);
-  text_centre((kX0 + kX1) / 2, H - 2, kMiddle[span]);
-  text_right(kX1, H - 2, "now");
+  for (int i = 0; i < axis.ticks; ++i) {
+    const int x = kX0 + i * (kX1 - kX0) / (axis.ticks - 1);
+    if (i > 0 && i < axis.ticks - 1) {
+      u8g2_DrawVLine(g(), x, kY1 - 3, 3);
+      for (int y = kY0 + 4; y < kY1 - 3; y += 4) {
+        u8g2_DrawPixel(g(), x, y);
+      }
+    }
+    const char *tick_label = axis.labels[i];
+    if (tick_label == nullptr) {
+      continue;
+    }
+    if (i == 0) {
+      text(x, H - 2, tick_label);
+    } else if (i == axis.ticks - 1) {
+      text_right(x, H - 2, tick_label);
+    } else {
+      text_centre(x, H - 2, tick_label);
+    }
+  }
 
-  float lo = 0;
-  float hi = 0;
-  if (!t.range(lo, hi)) {
+  if (!have_data) {
     u8g2_SetFont(g(), u8g2_font_helvB12_tf);
     text_centre((kX0 + kX1) / 2, (kY0 + kY1) / 2 + 5, "Collecting data");
     return;
   }
-  lo = lo * scale + offset;
-  hi = hi * scale + offset;
   float axis_lo = 0;
   float axis_hi = 0;
   trend_axis(lo, hi, step, axis_lo, axis_hi);
@@ -368,8 +443,33 @@ void format_uptime(char *out, size_t len) {
   }
 }
 
+const char *reset_reason_name() {
+  switch (esp_reset_reason()) {
+  case ESP_RST_POWERON:
+    return "Power on";
+  case ESP_RST_EXT:
+    return "Reset pin";
+  case ESP_RST_SW:
+    return "Restart";
+  case ESP_RST_PANIC:
+    return "Crash";
+  case ESP_RST_INT_WDT:
+  case ESP_RST_TASK_WDT:
+  case ESP_RST_WDT:
+    return "Watchdog";
+  case ESP_RST_BROWNOUT:
+    return "Brownout";
+  case ESP_RST_DEEPSLEEP:
+    return "Deep sleep";
+  case ESP_RST_USB:
+    return "USB";
+  default:
+    return "Other";
+  }
+}
+
 // Identity and state for support: one label / value row each.
-void draw_system() {
+void draw_system(const Readings &r) {
   home_header();
 
   const NetworkStatus net = network_status();
@@ -378,29 +478,30 @@ void draw_system() {
                                                                       : "Network";
   char uptime[32];
   format_uptime(uptime, sizeof(uptime));
-  constexpr int kRows = 5;
+  char sensors[48];
+  ui_model::sensor_status(sensors, sizeof(sensors), r);
+  constexpr int kRows = 7;
   const char *const rows[kRows][2] = {
       {"S/N", s_serial},
       {"Model", board::kModel},
       {"Firmware", esp_app_get_description()->version},
       {"Uptime", uptime},
+      {"Last reset", reset_reason_name()},
+      {"Sensors", sensors},
       {net_label, net.connected ? net.name : "Not connected"},
   };
-  constexpr int kFirstBase = kHomeTop + 16;
-  constexpr int kRowH = 19;
+  constexpr int kFirstBase = kHomeTop + 12;
+  constexpr int kRowH = 15;
   for (int i = 0; i < kRows; ++i) {
     const int base = kFirstBase + i * kRowH;
-    u8g2_SetFont(g(), u8g2_font_helvR12_tr);
+    u8g2_SetFont(g(), u8g2_font_helvR10_tr);
     const int label_w = text_w(rows[i][0]);
     text(M, base, rows[i][0]);
-    u8g2_SetFont(g(), u8g2_font_helvB12_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB10_tf);
     if (text_w(rows[i][1]) > W - 2 * M - label_w - 8) {
       u8g2_SetFont(g(), u8g2_font_helvB08_tf);
     }
     text_right(W - M, base, rows[i][1]);
-    if (i < kRows - 1) {
-      u8g2_DrawHLine(g(), M, base + 5, W - 2 * M);
-    }
   }
 }
 
@@ -423,7 +524,7 @@ void draw_home(const Readings &r) {
     if (r.co2_ok) {
       snprintf(cur, sizeof(cur), "%d", r.co2);
     }
-    draw_trend("CO2", "ppm", cur, s_trends[kCo2][span], 100);
+    draw_trend("CO2", "CO2", "ppm", cur, s_trends[kCo2][span], 100);
     break;
   }
   case ui_model::View::Pm25Trend: {
@@ -431,7 +532,7 @@ void draw_home(const Readings &r) {
     if (r.pm_ok) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.pm25 + 0.5f));
     }
-    draw_trend("PM2.5", kUgm3, cur, s_trends[kPm25][span], 5);
+    draw_trend("PM2.5", "PM2.5", kUgm3, cur, s_trends[kPm25][span], 5);
     break;
   }
   case ui_model::View::TempTrend: {
@@ -440,8 +541,8 @@ void draw_home(const Readings &r) {
     if (r.th_ok) {
       ui_model::format_temp(cur, sizeof(cur), f ? r.temp_c * 9.0f / 5.0f + 32.0f : r.temp_c);
     }
-    draw_trend("Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span], f ? 2.0f : 1.0f,
-               f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
+    draw_trend("Temperature", "Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
+               f ? 2.0f : 1.0f, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
     break;
   }
   case ui_model::View::RhTrend: {
@@ -449,11 +550,11 @@ void draw_home(const Readings &r) {
     if (r.th_ok) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.rh + 0.5f));
     }
-    draw_trend("RH", "%", cur, s_trends[kRh][span], 5);
+    draw_trend("Humidity", "RH", "%", cur, s_trends[kRh][span], 5);
     break;
   }
   case ui_model::View::System:
-    draw_system();
+    draw_system(r);
     break;
   default:
     draw_summary(r);

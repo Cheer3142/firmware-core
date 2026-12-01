@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "readings.h"
 #include "settings.h"
 
 // Screen state and pad handling, free of hardware so it can be host-tested.
@@ -76,6 +77,11 @@ const char *pm25_band_name(int step);
 // Temperature for the reading strip: one decimal between -10 and 100,
 // otherwise a whole number, so the text fits the cell.
 void format_temp(char *out, size_t len, float temp);
+
+// System page sensor line: "All OK", or "Check " and every sensor that is
+// missing or not reading. The SGP41 counts once found, as its VOC and NOx
+// indexes stay 0 while the algorithm warms up.
+void sensor_status(char *out, size_t len, const Readings &r);
 
 } // namespace ui_model
 

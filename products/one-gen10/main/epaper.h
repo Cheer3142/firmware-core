@@ -31,7 +31,7 @@ u8g2_t *canvas();
 
 // Sends the canvas to the panel. inverted swaps ink and paper. A partial or
 // fast refresh is promoted to a full one before any image is on the glass and
-// after every kMaxNonFullRefreshes, the panel datasheet's limit.
+// after kMaxNonFullRefreshes of them in a row, to clear ghosting.
 bool show(Refresh mode, bool inverted);
 
 } // namespace epaper

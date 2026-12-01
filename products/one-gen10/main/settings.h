@@ -22,9 +22,9 @@ struct Settings {
 inline constexpr uint8_t kRefreshCount = 4;
 inline constexpr uint16_t kRefreshSeconds[kRefreshCount] = {5, 15, 30, 60};
 
-// Plot spans: 1 h, 24 h, 7 d, 30 d.
-inline constexpr uint8_t kSpanCount = 4;
-inline constexpr uint32_t kSpanSeconds[kSpanCount] = {3600, 86400, 604800, 2592000};
+// Plot spans: 1 h, 24 h, 7 d.
+inline constexpr uint8_t kSpanCount = 3;
+inline constexpr uint32_t kSpanSeconds[kSpanCount] = {3600, 86400, 604800};
 
 // Loads the stored settings; defaults for any value not stored or out of range.
 Settings settings_load();

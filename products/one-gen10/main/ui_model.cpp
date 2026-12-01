@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "frontlight.h"
 
@@ -17,7 +18,7 @@ namespace {
 
 constexpr const char *kFrontlightNames[kFrontlightLevels] = {"Off", "Low", "Med", "High"};
 constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "1 min"};
-constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d", "30 d"};
+constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d"};
 
 // Upper limits of each level (inclusive), from the AirGradient LED bar
 // documentation; above the last limit is the last level.
@@ -162,6 +163,31 @@ const char *co2_band_name(int step) {
 
 const char *pm25_band_name(int step) {
   return step >= 1 && step <= kPm25Levels ? kPm25Names[step - 1] : "";
+}
+
+void sensor_status(char *out, size_t len, const Readings &r) {
+  const struct {
+    bool ok;
+    const char *name;
+  } sensors[] = {
+      {r.co2_present && r.co2_ok, "CO2"}, {r.pm_present && r.pm_ok, "PM2.5"},
+      {r.th_present && r.th_ok, "T/RH"},  {r.gas_present, "VOC"},
+      {r.hpa_present && r.hpa_ok, "hPa"},
+  };
+  snprintf(out, len, "All OK");
+  bool first = true;
+  for (const auto &s : sensors) {
+    if (s.ok) {
+      continue;
+    }
+    if (first) {
+      snprintf(out, len, "Check %s", s.name);
+      first = false;
+    } else {
+      const size_t used = strlen(out);
+      snprintf(out + used, len - used, ", %s", s.name);
+    }
+  }
 }
 
 void format_temp(char *out, size_t len, float temp) {

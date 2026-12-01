@@ -19,13 +19,16 @@ struct Readings {
   bool pm_present = false;
   bool pm_ok = false;
   float pm25 = 0; // ug/m3
+  bool th_present = false; // SHT40
   bool th_ok = false;
   float temp_c = 0;
   float rh = 0;
+  bool gas_present = false; // SGP41, VOC and NOx
   bool voc_ok = false;
   int voc = 0; // VOC index
   bool nox_ok = false;
   int nox = 0; // NOx index
+  bool hpa_present = false; // SPL07
   bool hpa_ok = false;
   float hpa = 0;
   uint32_t seq = 0; // increments on every update

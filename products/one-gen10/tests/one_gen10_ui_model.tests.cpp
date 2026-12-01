@@ -164,11 +164,11 @@ TEST_CASE("Temperature keeps one decimal only while it fits the cell") {
   REQUIRE(std::strcmp(out, "-40") == 0);
 }
 
-TEST_CASE("Plot span cycles 1 h, 24 h, 7 d, 30 d and starts at 24 h") {
+TEST_CASE("Plot span cycles 1 h, 24 h, 7 d and starts at 24 h") {
   State s = in_settings(Item::PlotSpan);
   REQUIRE(std::strcmp(item_name(Item::PlotSpan), "Plot span") == 0);
   REQUIRE(std::strcmp(item_value(Item::PlotSpan, s.settings), "24 h") == 0);
-  for (const char *expected : {"7 d", "30 d", "1 h", "24 h"}) {
+  for (const char *expected : {"7 d", "1 h", "24 h"}) {
     const Result r = handle(s, Input::Middle);
     REQUIRE(r.settings_changed);
     REQUIRE(r.redraw == Redraw::Partial);
@@ -181,5 +181,26 @@ TEST_CASE("Every plot span holds the same number of points") {
     REQUIRE(kSpanSeconds[i] % Trend::kPoints == 0);
   }
   REQUIRE(kSpanSeconds[0] / Trend::kPoints == 20);
-  REQUIRE(kSpanSeconds[3] / Trend::kPoints == 4 * 3600);
+  REQUIRE(kSpanSeconds[2] / Trend::kPoints == 56 * 60);
+}
+
+TEST_CASE("Sensor status names every sensor that is missing or not reading") {
+  Readings r;
+  r.co2_present = r.co2_ok = true;
+  r.pm_present = r.pm_ok = true;
+  r.th_present = r.th_ok = true;
+  r.gas_present = true;
+  r.hpa_present = r.hpa_ok = true;
+  char out[48];
+  sensor_status(out, sizeof(out), r);
+  REQUIRE(std::strcmp(out, "All OK") == 0);
+
+  r.pm_present = false;
+  r.th_ok = false;
+  sensor_status(out, sizeof(out), r);
+  REQUIRE(std::strcmp(out, "Check PM2.5, T/RH") == 0);
+
+  r = Readings{};
+  sensor_status(out, sizeof(out), r);
+  REQUIRE(std::strcmp(out, "Check CO2, PM2.5, T/RH, VOC, hPa") == 0);
 }

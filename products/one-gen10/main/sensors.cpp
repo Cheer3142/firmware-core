@@ -148,6 +148,9 @@ void publish() {
   PressureData p;
   r.co2_present = s_co2 != nullptr;
   r.pm_present = s_pm != nullptr;
+  r.th_present = s_sht != nullptr;
+  r.gas_present = s_sgp != nullptr;
+  r.hpa_present = s_spl != nullptr;
   r.co2_ok = s_co2 != nullptr && s_co2->read(co2) && co2.is_valid();
   r.co2 = co2.co2;
   r.pm_ok = s_pm != nullptr && s_pm->read(pm) && pm.is_pm_25_valid();

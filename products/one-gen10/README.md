@@ -30,11 +30,15 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   - **CO2** and **PM2.5:** name and unit at the left, the figure beside them
     in the largest size that fits, and the level name in a black foot band.
   - **Plots:** CO2, PM2.5, temperature and humidity over the span chosen in
-    Settings (1 h, 24 h, 7 d or 30 d). Every span keeps 180 points (one per
-    20 s, 8 min, 56 min or 4 h) for all four readings at once, 14,848 B of RAM
+    Settings (1 h, 24 h or 7 d). The top row gives the name, then min and
+    max of the span in brackets (of the stored points), then the current
+    value; a long name falls back to its short form (Temp, RH). Time ticks
+    every 15 min, 6 h or 1 day, each label with its unit. Every span keeps 180 points (one per 20 s,
+    8 min or 56 min) for all four readings at once, 11,136 B of RAM
     ([`main/trend.h`](main/trend.h)). A restart clears them.
-  - **System:** S/N (WiFi MAC), model, firmware version, uptime and the
-    network connection (none in this build).
+  - **System:** S/N (WiFi MAC), model, firmware version, uptime, last reset
+    reason, sensors (`All OK`, or `Check` and each sensor missing or not
+    reading) and the network connection (none in this build).
 - **Fonts:** as on GO, Helvetica for text and Logisoso for metric names and
   figures.
 - **Levels:** ranges and names follow the AirGradient LED bar documentation:
@@ -46,15 +50,18 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 - **Settings:** three slots; left and right scroll and wrap around, middle
   changes the centre item or leaves on Exit. Items: Exit, Frontlight
   (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Plot span
-  (1 h / 24 h / 7 d / 30 d), Theme (Light / Dark). Values are saved in NVS
+  (1 h / 24 h / 7 d), Theme (Light / Dark). Values are saved in NVS
   namespace `ui`.
 
 Screen changes use a fast refresh, scrolling and value changes a partial
-refresh, and a theme change a full one. The driver promotes the sixth
-consecutive fast or partial refresh to a full one, the panel's limit.
+refresh, and a theme change a full one. The driver promotes the 21st
+consecutive fast or partial refresh to a full one, to clear ghosting.
 
 Screen logic is in [`main/ui_model.cpp`](main/ui_model.cpp), host-tested in
 [`tests/`](tests/).
+
+Planned once the network stack is in: label the plot time axis in clock time
+(SNTP), for example `14:00` or `Mon`, instead of time before now.
 
 ## Build
 
