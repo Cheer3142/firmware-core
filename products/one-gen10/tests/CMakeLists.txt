@@ -23,6 +23,8 @@ set(ONE_GEN10_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/../main")
 
 add_executable(one_gen10_ui_model_tests
     one_gen10_ui_model.tests.cpp
+    one_gen10_trend.tests.cpp
+    ${ONE_GEN10_MAIN}/trend.cpp
     ${ONE_GEN10_MAIN}/ui_model.cpp
 )
 target_include_directories(one_gen10_ui_model_tests PRIVATE ${ONE_GEN10_MAIN})

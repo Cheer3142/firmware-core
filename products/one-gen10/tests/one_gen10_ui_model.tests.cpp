@@ -29,6 +29,15 @@ TEST_CASE("Home: left and right step through the views and wrap around") {
   REQUIRE(handle(s, Input::Right).redraw == Redraw::Fast);
   REQUIRE(s.view == View::Co2);
   handle(s, Input::Right);
+  REQUIRE(s.view == View::Pm25);
+  handle(s, Input::Right);
+  REQUIRE(s.view == View::Co2Trend);
+  handle(s, Input::Right);
+  REQUIRE(s.view == View::Pm25Trend);
+  handle(s, Input::Right);
+  REQUIRE(s.view == View::TempTrend);
+  handle(s, Input::Right);
+  REQUIRE(s.view == View::RhTrend);
   handle(s, Input::Right);
   REQUIRE(s.view == View::System);
   handle(s, Input::Right);

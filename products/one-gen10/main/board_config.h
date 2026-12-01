@@ -52,6 +52,9 @@ inline constexpr uint32_t kSensorPowerUpMs = 1000;
 inline constexpr uint32_t kSgpSampleMs = 1000;
 inline constexpr uint32_t kMeasureMs = 5000;
 
+// Model number shown on the System page.
+inline constexpr const char *kModel = "I-10PSL-DE";
+
 } // namespace board
 
 #endif // ONE_GEN10_BOARD_CONFIG_H

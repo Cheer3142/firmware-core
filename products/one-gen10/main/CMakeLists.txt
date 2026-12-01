@@ -8,6 +8,7 @@ idf_component_register(
          "sensors.cpp"
          "settings.cpp"
          "touch.cpp"
+         "trend.cpp"
          "ui.cpp"
          "ui_model.cpp"
     INCLUDE_DIRS "."

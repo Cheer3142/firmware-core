@@ -11,15 +11,18 @@
 
 #include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
 
+#include "board_config.h"
 #include "epaper.h"
 #include "frontlight.h"
 #include "network.h"
 #include "readings.h"
 #include "settings.h"
 #include "touch.h"
+#include "trend.h"
 #include "ui_model.h"
 
 static constexpr const char *TAG = "ui";
@@ -33,7 +36,7 @@ constexpr int W = epaper::kWidth;
 constexpr int H = epaper::kHeight;
 constexpr int M = 4;           // side margin
 constexpr int kTitleBase = 16; // title baseline
-constexpr int kRuleY = 20;     // rule under the title (glance, System, Settings)
+constexpr int kRuleY = 20;     // rule under the title (System, Settings)
 constexpr uint32_t kTaskStack = 6144;
 constexpr uint32_t kIdleWaitMs = 1000;
 
@@ -47,6 +50,15 @@ QueueHandle_t s_pads = nullptr;
 ui_model::State s_state;
 uint32_t s_shown_seq = 0;
 int64_t s_last_data_us = 0;
+char s_serial[13] = "";
+
+// Plot data, fed from new readings by update_trends().
+Trend s_co2_trend;
+Trend s_pm25_trend;
+Trend s_temp_trend; // degrees C
+Trend s_rh_trend;
+uint32_t s_trend_seq = 0;
+int64_t s_bucket_end_us = 0;
 
 u8g2_t *g() { return epaper::canvas(); }
 
@@ -108,6 +120,8 @@ void header_bar(int x, int y, int w, int h) {
   u8g2_SetDrawColor(g(), 0);
 }
 
+constexpr int kColumnHeaderH = 19; // summary CO2 / PM2.5 header
+
 // Five cells across the full width, split by 2 px gaps: a 14 px header with
 // the name and unit, the value centred below.
 void reading_strip(int y, const Readings &r, bool fahrenheit) {
@@ -153,17 +167,16 @@ void reading_strip(int y, const Readings &r, bool fahrenheit) {
   }
 }
 
-// CO2 or PM2.5 column: header (name left, unit right) and the figure centred
-// below.
+// CO2 or PM2.5 column: header (name in Logisoso left, unit right) and the
+// figure centred below.
 void figure_column(int x, int y, int w, int h, const char *label, const char *unit, bool present,
                    bool ok, int value) {
-  constexpr int kHeaderH = 16;
-  header_bar(x, y, w, kHeaderH);
-  u8g2_SetFont(g(), u8g2_font_helvB12_tf);
-  text(x + 4, y + 13, label);
+  header_bar(x, y, w, kColumnHeaderH);
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  text(x + 4, y + 17, label);
   if (present) {
     u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-    text_right(x + w - 4, y + 12, unit);
+    text_right(x + w - 4, y + 14, unit);
   }
   u8g2_SetDrawColor(g(), 1);
   const int cx = x + w / 2;
@@ -177,17 +190,15 @@ void figure_column(int x, int y, int w, int h, const char *label, const char *un
     snprintf(v, sizeof(v), "%d", value);
   }
   u8g2_SetFont(g(), u8g2_font_logisoso38_tn);
-  text_centre(cx, y + h - 5, v);
+  text_centre(cx, y + h - 3, v);
 }
 
-// Summary: small title row, CO2 and PM2.5 side by side with equal weight,
+// Summary: view marks row, CO2 and PM2.5 side by side with equal weight,
 // then the five other readings. Levels and advice live on the glance views.
 void draw_summary(const Readings &r) {
   constexpr int kTitleRowH = 13;
   constexpr int kFiguresY = kTitleRowH + 2;
   constexpr int kFiguresH = 62;
-  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-  text(M, 10, "ONE Gen 10");
   view_marks(2);
   box(0, kTitleRowH, W, 2);
 
@@ -195,25 +206,33 @@ void draw_summary(const Readings &r) {
   figure_column(0, kFiguresY, half, kFiguresH, "CO2", "ppm", r.co2_present, r.co2_ok, r.co2);
   figure_column(half + 2, kFiguresY, W - half - 2, kFiguresH, "PM2.5", kUgm3, r.pm_present, r.pm_ok,
                 static_cast<int>(r.pm25 + 0.5f));
-  box(half, kFiguresY + 16, 2, kFiguresH - 16);
+  box(half, kFiguresY + kColumnHeaderH, 2, kFiguresH - kColumnHeaderH);
   reading_strip(kFiguresY + kFiguresH + 1, r, s_state.settings.fahrenheit);
 }
 
-// One reading, centred, large enough to read across the room, with its level
-// name in a foot band.
+// One reading, large enough to read across the room: name (Logisoso) and unit
+// at the left, the figure beside them in the largest size that fits, the
+// level name in a foot band.
 void draw_glance(const char *label, const char *unit, bool present, bool ok, int value,
                  const char *band) {
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-  text(M, kTitleBase, label);
   view_marks(kMarksTop);
-  box(M, kRuleY, W - 2 * M, 4);
 
   constexpr int kFootY = 99;
-  constexpr int kValueBase = 86;
-  const int cx = W / 2;
+  constexpr int kValueBase = 92;
+  constexpr int kLabelBase = 54; // name top level with the top of a 62 px figure
+  u8g2_SetFont(g(), u8g2_font_logisoso24_tr);
+  const int label_w = text_w(label);
+  text(M, kLabelBase, label);
+  u8g2_SetFont(g(), u8g2_font_helvR12_tf);
+  const int unit_w = text_w(unit);
+  text(M, kValueBase, unit);
+
+  const int area_x = M + (label_w > unit_w ? label_w : unit_w) + 8;
+  const int area_w = W - M - area_x;
+  const int area_cx = area_x + area_w / 2;
   if (!present) {
     u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-    text_centre(cx, 66, "Sensor not found");
+    text_centre(area_cx, 66, "Sensor not found");
     box(M, kFootY, W - 2 * M, 2);
     return;
   }
@@ -221,15 +240,15 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
   if (ok) {
     snprintf(v, sizeof(v), "%d", value);
   }
-  constexpr int kUnitGap = 5;
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-  const int unit_w = text_w(unit);
-  u8g2_SetFont(g(), u8g2_font_logisoso50_tn);
-  const int value_w = text_w(v);
-  const int x = cx - (value_w + kUnitGap + unit_w) / 2;
-  text(x, kValueBase, v);
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-  text(x + value_w + kUnitGap, kValueBase, unit);
+  const uint8_t *const sizes[] = {u8g2_font_logisoso62_tn, u8g2_font_logisoso58_tn,
+                                  u8g2_font_logisoso54_tn, u8g2_font_logisoso50_tn};
+  for (const uint8_t *font : sizes) {
+    u8g2_SetFont(g(), font);
+    if (text_w(v) <= area_w) {
+      break;
+    }
+  }
+  text_centre(area_cx, kValueBase, v);
 
   if (!ok) {
     box(M, kFootY, W - 2 * M, 2);
@@ -249,9 +268,83 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
     }
     upper[i] = '\0';
     u8g2_SetFont(g(), u8g2_font_helvB12_tf);
-    text_centre(cx, H - 6, upper);
+    text_centre(W / 2, H - 6, upper);
   }
   u8g2_SetDrawColor(g(), 1);
+}
+
+// Last 24 h of one reading: name and current value on top, the line below
+// with the axis limits on the left and the time span along the bottom. scale
+// and offset convert stored values to the shown unit.
+void draw_trend(const char *label, const char *unit, const char *current, const Trend &t,
+                float step, float scale = 1.0f, float offset = 0.0f) {
+  view_marks(kMarksTop);
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  text(M, 18, label);
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  const int unit_w = text_w(unit);
+  text_right(W - M, 18, unit);
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  text_right(W - M - unit_w - 3, 18, current);
+
+  constexpr int kX0 = 30;
+  constexpr int kX1 = W - M - 1;
+  constexpr int kY0 = 25;
+  constexpr int kY1 = 107;
+  u8g2_DrawVLine(g(), kX0, kY0, kY1 - kY0 + 1);
+  u8g2_DrawHLine(g(), kX0, kY1, kX1 - kX0 + 1);
+  for (int x = kX0 + 4; x <= kX1; x += 4) {
+    u8g2_DrawPixel(g(), x, kY0);
+    u8g2_DrawPixel(g(), x, (kY0 + kY1) / 2);
+  }
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text(kX0, H - 2, "-24 h");
+  text_centre((kX0 + kX1) / 2, H - 2, "-12 h");
+  text_right(kX1, H - 2, "now");
+
+  float lo = 0;
+  float hi = 0;
+  if (!t.range(lo, hi)) {
+    u8g2_SetFont(g(), u8g2_font_helvB12_tf);
+    text_centre((kX0 + kX1) / 2, (kY0 + kY1) / 2 + 5, "Collecting data");
+    return;
+  }
+  lo = lo * scale + offset;
+  hi = hi * scale + offset;
+  float axis_lo = 0;
+  float axis_hi = 0;
+  trend_axis(lo, hi, step, axis_lo, axis_hi);
+  char lim[16];
+  snprintf(lim, sizeof(lim), "%.0f", static_cast<double>(axis_hi));
+  text_right(kX0 - 3, kY0 + 7, lim);
+  snprintf(lim, sizeof(lim), "%.0f", static_cast<double>(axis_lo));
+  text_right(kX0 - 3, kY1, lim);
+
+  const int n = t.size();
+  const float x_step = static_cast<float>(kX1 - kX0 - 2) / (Trend::kPoints - 1);
+  const float y_scale = static_cast<float>(kY1 - 2 - kY0) / (axis_hi - axis_lo);
+  bool have_prev = false;
+  int px = 0;
+  int py = 0;
+  for (int i = 0; i < n; ++i) {
+    float v;
+    if (!t.at(i, v)) {
+      have_prev = false;
+      continue;
+    }
+    v = v * scale + offset;
+    const int x = kX1 - static_cast<int>((n - 1 - i) * x_step + 0.5f);
+    const int y = kY1 - 2 - static_cast<int>((v - axis_lo) * y_scale + 0.5f);
+    if (have_prev) {
+      u8g2_DrawLine(g(), px, py, x, y);
+      u8g2_DrawLine(g(), px, py - 1, x, y - 1);
+    } else {
+      box(x, y - 1, 2, 2);
+    }
+    have_prev = true;
+    px = x;
+    py = y;
+  }
 }
 
 void format_uptime(char *out, size_t len) {
@@ -268,7 +361,7 @@ void format_uptime(char *out, size_t len) {
   }
 }
 
-// Connection and uptime, each as a small centred label over a centred value.
+// Identity and state for support: one label / value row each.
 void draw_system() {
   u8g2_SetFont(g(), u8g2_font_helvB14_tf);
   text(M, kTitleBase, "System");
@@ -276,23 +369,35 @@ void draw_system() {
   box(M, kRuleY, W - 2 * M, 4);
 
   const NetworkStatus net = network_status();
-  const char *net_label = net.kind == NetworkStatus::Kind::Wifi       ? "WIFI"
-                          : net.kind == NetworkStatus::Kind::Cellular ? "CELLULAR"
-                                                                      : "NETWORK";
-  const char *net_value = net.connected ? net.name : "Not connected";
+  const char *net_label = net.kind == NetworkStatus::Kind::Wifi       ? "WiFi"
+                          : net.kind == NetworkStatus::Kind::Cellular ? "Cellular"
+                                                                      : "Network";
   char uptime[32];
   format_uptime(uptime, sizeof(uptime));
-
-  const int cx = W / 2;
-  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-  text_centre(cx, 39, net_label);
-  text_centre(cx, 77, "UPTIME");
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-  text_centre(cx, 57, net_value);
-  text_centre(cx, 95, uptime);
-  box(cx - 60, 64, 120, 2);
-  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text_centre(cx, H - 6, esp_app_get_description()->version);
+  constexpr int kRows = 5;
+  const char *const rows[kRows][2] = {
+      {"S/N", s_serial},
+      {"Model", board::kModel},
+      {"Firmware", esp_app_get_description()->version},
+      {"Uptime", uptime},
+      {net_label, net.connected ? net.name : "Not connected"},
+  };
+  constexpr int kFirstBase = 39;
+  constexpr int kRowH = 19;
+  for (int i = 0; i < kRows; ++i) {
+    const int base = kFirstBase + i * kRowH;
+    u8g2_SetFont(g(), u8g2_font_helvR12_tr);
+    const int label_w = text_w(rows[i][0]);
+    text(M, base, rows[i][0]);
+    u8g2_SetFont(g(), u8g2_font_helvB12_tf);
+    if (text_w(rows[i][1]) > W - 2 * M - label_w - 8) {
+      u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+    }
+    text_right(W - M, base, rows[i][1]);
+    if (i < kRows - 1) {
+      u8g2_DrawHLine(g(), M, base + 5, W - 2 * M);
+    }
+  }
 }
 
 void draw_home(const Readings &r) {
@@ -306,6 +411,40 @@ void draw_home(const Readings &r) {
     const int step = r.pm_ok ? ui_model::pm25_step(r.pm25) : 0;
     draw_glance("PM2.5", kUgm3, r.pm_present, r.pm_ok, static_cast<int>(r.pm25 + 0.5f),
                 ui_model::pm25_band_name(step));
+    break;
+  }
+  case ui_model::View::Co2Trend: {
+    char cur[16] = "-";
+    if (r.co2_ok) {
+      snprintf(cur, sizeof(cur), "%d", r.co2);
+    }
+    draw_trend("CO2", "ppm", cur, s_co2_trend, 100);
+    break;
+  }
+  case ui_model::View::Pm25Trend: {
+    char cur[16] = "-";
+    if (r.pm_ok) {
+      snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.pm25 + 0.5f));
+    }
+    draw_trend("PM2.5", kUgm3, cur, s_pm25_trend, 5);
+    break;
+  }
+  case ui_model::View::TempTrend: {
+    const bool f = s_state.settings.fahrenheit;
+    char cur[16] = "-";
+    if (r.th_ok) {
+      ui_model::format_temp(cur, sizeof(cur), f ? r.temp_c * 9.0f / 5.0f + 32.0f : r.temp_c);
+    }
+    draw_trend("Temp", f ? kDegF : kDegC, cur, s_temp_trend, f ? 2.0f : 1.0f, f ? 1.8f : 1.0f,
+               f ? 32.0f : 0.0f);
+    break;
+  }
+  case ui_model::View::RhTrend: {
+    char cur[16] = "-";
+    if (r.th_ok) {
+      snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.rh + 0.5f));
+    }
+    draw_trend("RH", "%", cur, s_rh_trend, 5);
     break;
   }
   case ui_model::View::System:
@@ -350,13 +489,17 @@ void draw_settings() {
   draw_slot(72, 106, s_state.item, true);
   draw_slot(182, W - M - 182, ui_model::wrap(s_state.item, 1), false);
 
+  // Pad legend laid out like the pads: left, middle, right.
   constexpr int kLegendBase = 116;
-  triangle_left(M, kLegendBase);
-  triangle_right(M + 9, kLegendBase);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text(M + 19, kLegendBase, "scroll");
-  u8g2_DrawDisc(g(), W / 2 + 18, kLegendBase - 4, 3, U8G2_DRAW_ALL);
-  text(W / 2 + 26, kLegendBase, s_state.item == 0 ? "go home" : "change");
+  triangle_left(M, kLegendBase);
+  text(M + 9, kLegendBase, "prev");
+  const char *middle = s_state.item == 0 ? "go home" : "change";
+  const int middle_x = W / 2 - (10 + text_w(middle)) / 2;
+  u8g2_DrawDisc(g(), middle_x + 3, kLegendBase - 4, 3, U8G2_DRAW_ALL);
+  text(middle_x + 10, kLegendBase, middle);
+  triangle_right(W - M - 5, kLegendBase);
+  text_right(W - M - 9, kLegendBase, "next");
 }
 
 /* ------------------------------------------------------------------ loop */
@@ -414,6 +557,38 @@ Redraw apply_presses(Pad first) {
   return redraw;
 }
 
+// Adds new readings to the plot data and closes a bucket every
+// Trend::kBucketSeconds; a bucket with no readings becomes a gap.
+void update_trends() {
+  constexpr int64_t kBucketUs = static_cast<int64_t>(Trend::kBucketSeconds) * 1000000;
+  const int64_t now = esp_timer_get_time();
+  if (s_bucket_end_us == 0) {
+    s_bucket_end_us = now + kBucketUs;
+  }
+  while (now >= s_bucket_end_us) {
+    s_co2_trend.close_bucket();
+    s_pm25_trend.close_bucket();
+    s_temp_trend.close_bucket();
+    s_rh_trend.close_bucket();
+    s_bucket_end_us += kBucketUs;
+  }
+  const Readings r = readings_get();
+  if (r.seq == s_trend_seq) {
+    return;
+  }
+  s_trend_seq = r.seq;
+  if (r.co2_ok) {
+    s_co2_trend.add(static_cast<float>(r.co2));
+  }
+  if (r.pm_ok) {
+    s_pm25_trend.add(r.pm25);
+  }
+  if (r.th_ok) {
+    s_temp_trend.add(r.temp_c);
+    s_rh_trend.add(r.rh);
+  }
+}
+
 bool data_due() {
   if (s_state.screen != ui_model::Screen::Home || readings_get().seq == s_shown_seq) {
     return false;
@@ -426,6 +601,7 @@ bool data_due() {
 void ui_task(void *) {
   render(Redraw::Full);
   while (true) {
+    update_trends();
     Pad pad;
     if (s_pads != nullptr && xQueueReceive(s_pads, &pad, pdMS_TO_TICKS(kIdleWaitMs)) == pdTRUE) {
       const Redraw redraw = apply_presses(pad);
@@ -448,6 +624,10 @@ void ui_task(void *) {
 void ui_start(QueueHandle_t pads) {
   s_pads = pads;
   s_state.settings = settings_load();
+  uint8_t mac[6] = {};
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  snprintf(s_serial, sizeof(s_serial), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3],
+           mac[4], mac[5]);
   frontlight_set(s_state.settings.frontlight);
   if (!epaper::init()) {
     ESP_LOGE(TAG, "e-paper init failed, UI not started");

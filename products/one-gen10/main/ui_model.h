@@ -24,7 +24,17 @@ enum class Item : uint8_t { Exit, Frontlight, TempUnit, Refresh, Theme, Count };
 inline constexpr int kItemCount = static_cast<int>(Item::Count);
 
 // Home views, in scroll order.
-enum class View : uint8_t { Summary, Co2, Pm25, System, Count };
+enum class View : uint8_t {
+  Summary,
+  Co2,
+  Pm25,
+  Co2Trend,
+  Pm25Trend,
+  TempTrend,
+  RhTrend,
+  System,
+  Count
+};
 inline constexpr int kViewCount = static_cast<int>(View::Count);
 
 // How the panel should be updated after an input.
