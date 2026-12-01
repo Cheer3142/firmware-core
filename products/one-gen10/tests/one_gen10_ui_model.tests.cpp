@@ -1,0 +1,137 @@
+/**
+ * AirGradient
+ * https://airgradient.com
+ *
+ * CC BY-SA 4.0 Attribution-ShareAlike 4.0 International License
+ */
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstring>
+
+#include "ui_model.h"
+
+using namespace ui_model;
+
+namespace {
+
+State in_settings(Item item) {
+  State s;
+  s.screen = Screen::Settings;
+  s.item = static_cast<int>(item);
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("Home: left and right step through the views and wrap around") {
+  State s;
+  REQUIRE(handle(s, Input::Right).redraw == Redraw::Fast);
+  REQUIRE(s.view == View::Co2);
+  handle(s, Input::Right);
+  handle(s, Input::Right);
+  REQUIRE(s.view == View::System);
+  handle(s, Input::Right);
+  REQUIRE(s.view == View::Summary);
+  handle(s, Input::Left);
+  REQUIRE(s.view == View::System);
+  REQUIRE(s.screen == Screen::Home);
+}
+
+TEST_CASE("Home: middle opens Settings at Exit; Exit returns to the same view") {
+  State s;
+  s.view = View::Pm25;
+  s.item = 3;
+  const Result r = handle(s, Input::Middle);
+  REQUIRE(r.redraw == Redraw::Fast);
+  REQUIRE(s.screen == Screen::Settings);
+  REQUIRE(s.item == static_cast<int>(Item::Exit));
+
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Home);
+  REQUIRE(s.view == View::Pm25);
+}
+
+TEST_CASE("Settings carousel wraps around in both directions") {
+  State s = in_settings(Item::Exit);
+  REQUIRE(handle(s, Input::Left).redraw == Redraw::Partial);
+  REQUIRE(s.item == kItemCount - 1);
+  REQUIRE(handle(s, Input::Right).redraw == Redraw::Partial);
+  REQUIRE(s.item == 0);
+  for (int i = 0; i < kItemCount; ++i) {
+    handle(s, Input::Right);
+  }
+  REQUIRE(s.item == 0);
+  REQUIRE(wrap(0, -1) == kItemCount - 1);
+  REQUIRE(wrap(kItemCount - 1, 1) == 0);
+}
+
+TEST_CASE("Middle on Exit returns Home without changing settings") {
+  State s = in_settings(Item::Exit);
+  const Result r = handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Home);
+  REQUIRE(r.redraw == Redraw::Fast);
+  REQUIRE_FALSE(r.settings_changed);
+}
+
+TEST_CASE("Middle cycles the centre value and reports a change") {
+  State s = in_settings(Item::Frontlight);
+  for (uint8_t expected : {1, 2, 3, 0}) {
+    const Result r = handle(s, Input::Middle);
+    REQUIRE(r.settings_changed);
+    REQUIRE(r.redraw == Redraw::Partial);
+    REQUIRE(s.settings.frontlight == expected);
+  }
+
+  s = in_settings(Item::TempUnit);
+  handle(s, Input::Middle);
+  REQUIRE(s.settings.fahrenheit);
+  REQUIRE(std::strcmp(item_value(Item::TempUnit, s.settings), "\xc2\xb0"
+                                                              "F") == 0);
+
+  s = in_settings(Item::Refresh);
+  const uint8_t before = s.settings.refresh_idx;
+  handle(s, Input::Middle);
+  REQUIRE(s.settings.refresh_idx == (before + 1) % kRefreshCount);
+}
+
+TEST_CASE("Changing the theme asks for a full refresh") {
+  State s = in_settings(Item::Theme);
+  const Result r = handle(s, Input::Middle);
+  REQUIRE(s.settings.dark);
+  REQUIRE(r.redraw == Redraw::Full);
+}
+
+TEST_CASE("Levels follow the LED bar ranges, upper limits inclusive") {
+  REQUIRE(co2_step(600) == 1);
+  REQUIRE(co2_step(601) == 2);
+  REQUIRE(co2_step(1180) == 4);
+  REQUIRE(co2_step(1500) == 5);
+  REQUIRE(co2_step(3000) == 8);
+  REQUIRE(co2_step(3001) == 9);
+  REQUIRE(pm25_step(5.0f) == 1);
+  REQUIRE(pm25_step(7.0f) == 2);
+  REQUIRE(pm25_step(35.4f) == 4);
+  REQUIRE(pm25_step(35.5f) == 5);
+  REQUIRE(pm25_step(55.4f) == 6);
+  REQUIRE(pm25_step(125.4f) == 8);
+  REQUIRE(pm25_step(126.0f) == 9);
+  REQUIRE(pm25_step(225.4f) == 9);
+  REQUIRE(pm25_step(226.0f) == 10);
+}
+
+TEST_CASE("Level names follow the LED colours") {
+  REQUIRE(std::strcmp(co2_band_name(co2_step(500)), "Good") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(612)), "Acceptable") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(1180)), "Moderate") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(1600)), "Unhealthy") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(2500)), "Very unhealthy") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(3500)), "Hazardous") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(3.0f)), "Excellent") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(7.0f)), "Good") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(41.0f)), "Moderate") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(80.0f)), "Unhealthy") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(150.0f)), "Very unhealthy") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(300.0f)), "Hazardous") == 0);
+  REQUIRE(std::strcmp(co2_band_name(0), "") == 0);
+}

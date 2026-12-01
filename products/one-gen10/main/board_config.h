@@ -1,0 +1,57 @@
+/**
+ * AirGradient
+ * https://airgradient.com
+ *
+ * CC BY-SA 4.0 Attribution-ShareAlike 4.0 International License
+ */
+
+#ifndef ONE_GEN10_BOARD_CONFIG_H
+#define ONE_GEN10_BOARD_CONFIG_H
+
+#include <cstdint>
+
+namespace board {
+
+// TPL5010 external watchdog: DONE pulse on GPIO15 every second.
+inline constexpr int kExtWatchdogGpio = 15;
+inline constexpr uint32_t kExtWatchdogFeedMs = 1000;
+
+// Shared I2C bus: SHT40, SGP41, SPL07, SPS30, S12 and the touch controller.
+inline constexpr int kI2cSda = 7;
+inline constexpr int kI2cScl = 6;
+inline constexpr int kI2cProbeTimeoutMs = 50;
+
+// Senseair S88 (Modbus, 9600 8N1) on UART1, PMS5003 on UART0.
+inline constexpr int kCo2Rx = 4;
+inline constexpr int kCo2Tx = 5;
+inline constexpr int kPmRx = 12;
+inline constexpr int kPmTx = 11;
+inline constexpr int kSensorBaud = 9600;
+inline constexpr uint8_t kSps30Addr = 0x69;
+
+// E-paper GDEY0213B74 (SSD1680) on SPI2.
+inline constexpr int kEpdSclk = 0;
+inline constexpr int kEpdMosi = 1;
+inline constexpr int kEpdCs = 2;
+inline constexpr int kEpdDc = 8;
+inline constexpr int kEpdBusy = 9;
+inline constexpr int kEpdRst = 10;
+inline constexpr int kEpdSpiHz = 4000000;
+
+// Frontlight PWM (LEDC), 10-bit at 5 kHz.
+inline constexpr int kFrontlightGpio = 3;
+inline constexpr uint32_t kFrontlightPwmHz = 5000;
+
+// Capacitive touch controller (CAP1133 or CAP1203, both at 0x28).
+// CS1 / CS2 / CS3 are the left, middle and right pads.
+inline constexpr uint8_t kTouchAddr = 0x28;
+inline constexpr uint32_t kTouchPollMs = 30;
+
+// Sensor timing.
+inline constexpr uint32_t kSensorPowerUpMs = 1000;
+inline constexpr uint32_t kSgpSampleMs = 1000;
+inline constexpr uint32_t kMeasureMs = 5000;
+
+} // namespace board
+
+#endif // ONE_GEN10_BOARD_CONFIG_H

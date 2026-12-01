@@ -10,6 +10,7 @@ components from `components/` into a buildable firmware project.
 | Product | Description | Status |
 |---|---|---|
 | [`go`](go/README.md) | AirGradient Go portable air quality monitor: PM, CO2, TVOC/NOx, GPS, e-paper display, BLE, battery | Active |
+| [`one-gen10`](one-gen10/README.md) | AirGradient ONE gen 10 indoor monitor (ESP32-C5): e-paper Home and Settings screens with touch pads | Early bring-up |
 | [`reference`](reference/README.md) | Component integration and hardware smoke-test application | Developer test bed |
 
 ## Documentation

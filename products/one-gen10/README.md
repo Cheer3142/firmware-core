@@ -1,0 +1,57 @@
+# ONE gen 10
+
+Firmware for the AirGradient ONE gen 10 indoor monitor (ESP32-C5). This build
+covers the screen and the touch pads only: the Home views and the Settings
+screen, the sensors that feed them, the frontlight and the pad LEDs. There is
+no WiFi, cloud upload, OTA or LED bar yet.
+
+## Hardware
+
+| Part | Connection |
+|---|---|
+| E-paper GDEY0213B74 (SSD1680), 250 x 122 landscape | SPI2: SCLK 0, MOSI 1, CS 2, DC 8, BUSY 9, RST 10 |
+| Touch CAP1133 or CAP1203 (0x28), pads CS1 / CS2 / CS3 = left / middle / right | I2C: SDA 7, SCL 6 |
+| SHT40, SGP41, SPL07, SPS30, Senseair S12 | I2C |
+| Senseair S88 (Modbus) | UART1: RX 4, TX 5 |
+| PMS5003 | UART0: RX 12, TX 11 |
+| Frontlight | LEDC PWM on GPIO 3 |
+| TPL5010 external watchdog | DONE on GPIO 15, fed every second |
+
+Pins are in [`main/board_config.h`](main/board_config.h).
+
+## Screens and pads
+
+- **Home:** four views; left and right step through them and wrap around,
+  middle opens Settings. A missing sensor shows `not found`; a reading not yet
+  valid shows `-`.
+  - **Summary:** CO2 and PM2.5 side by side under black headers (name and
+    unit), then temperature, humidity, pressure, VOC and NOx in five cells.
+  - **CO2** and **PM2.5:** the figure with its unit, centred, and the level
+    name in a black foot band.
+  - **System:** the network connection (none in this build) and uptime.
+- **Levels:** ranges and names follow the AirGradient LED bar documentation:
+  CO2 in 9 levels up to above 3000 ppm, PM2.5 in 10 levels up to above
+  225.4 µg/m³; names from Good / Excellent to Hazardous
+  ([`main/ui_model.cpp`](main/ui_model.cpp)).
+- **Pad LEDs (CAP1133):** each LED is linked to its pad, lit at rest and dark
+  under a finger.
+- **Settings:** three slots; left and right scroll and wrap around, middle
+  changes the centre item or leaves on Exit. Items: Exit, Frontlight
+  (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Theme
+  (Light / Dark). Values are saved in NVS namespace `ui`.
+
+Screen changes use a fast refresh, scrolling and value changes a partial
+refresh, and a theme change a full one. The driver promotes the sixth
+consecutive fast or partial refresh to a full one, the panel's limit.
+
+Screen logic is in [`main/ui_model.cpp`](main/ui_model.cpp), host-tested in
+[`tests/`](tests/).
+
+## Build
+
+```sh
+idf.py -C products/one-gen10 build
+```
+
+The partition table ([`partitions.csv`](partitions.csv)) has two 1,984 KB OTA
+slots and a core dump partition.
