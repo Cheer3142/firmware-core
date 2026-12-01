@@ -21,14 +21,20 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 
 ## Screens and pads
 
-- **Home:** four views; left and right step through them and wrap around,
-  middle opens Settings. A missing sensor shows `not found`; a reading not yet
-  valid shows `-`.
+- **Home:** eight views; left and right step through them and wrap around,
+  middle opens Settings. Marks at the top centre show the current view. A
+  missing sensor shows `not found`; a reading not yet valid shows `-`.
   - **Summary:** CO2 and PM2.5 side by side under black headers (name and
     unit), then temperature, humidity, pressure, VOC and NOx in five cells.
-  - **CO2** and **PM2.5:** the figure with its unit, centred, and the level
-    name in a black foot band.
-  - **System:** the network connection (none in this build) and uptime.
+  - **CO2** and **PM2.5:** name and unit at the left, the figure beside them
+    in the largest size that fits, and the level name in a black foot band.
+  - **Plots:** CO2, PM2.5, temperature and humidity over the last 24 h, one
+    point per 5 min ([`main/trend.h`](main/trend.h)). Held in RAM, so a
+    restart clears them.
+  - **System:** S/N (WiFi MAC), model, firmware version, uptime and the
+    network connection (none in this build).
+- **Fonts:** as on GO, Helvetica for text and Logisoso for metric names and
+  figures.
 - **Levels:** ranges and names follow the AirGradient LED bar documentation:
   CO2 in 9 levels up to above 3000 ppm, PM2.5 in 10 levels up to above
   225.4 µg/m³; names from Good / Excellent to Hazardous
