@@ -7,6 +7,9 @@
 
 #include "ui_model.h"
 
+#include <cmath>
+#include <cstdio>
+
 #include "frontlight.h"
 
 namespace ui_model {
@@ -151,6 +154,15 @@ const char *co2_band_name(int step) {
 
 const char *pm25_band_name(int step) {
   return step >= 1 && step <= kPm25Levels ? kPm25Names[step - 1] : "";
+}
+
+void format_temp(char *out, size_t len, float temp) {
+  const float tenths = std::round(temp * 10.0f) / 10.0f;
+  if (tenths > -10.0f && tenths < 100.0f) {
+    snprintf(out, len, "%.1f", static_cast<double>(tenths));
+  } else {
+    snprintf(out, len, "%ld", std::lround(temp));
+  }
 }
 
 } // namespace ui_model

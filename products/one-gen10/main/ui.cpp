@@ -75,21 +75,26 @@ void triangle_right(int x, int base) {
 
 /* ------------------------------------------------------------------ Home */
 
-// Position of the current Home view, top right: one square per view, the
-// current one filled.
-void view_marks(int top = 7) {
-  constexpr int kSize = 6;
+// Position of the current Home view, centred at the top: one 8 px outlined
+// square per view, the current one a filled bar twice as wide.
+void view_marks(int top) {
+  constexpr int kSize = 8;
+  constexpr int kCurrentW = 2 * kSize;
   constexpr int kGap = 4;
-  int x = W - M - ui_model::kViewCount * (kSize + kGap) + kGap;
+  constexpr int kTotalW = (ui_model::kViewCount - 1) * (kSize + kGap) + kCurrentW;
+  int x = (W - kTotalW) / 2;
   for (int i = 0; i < ui_model::kViewCount; ++i) {
     if (i == static_cast<int>(s_state.view)) {
-      box(x, top, kSize, kSize);
+      box(x, top, kCurrentW, kSize);
+      x += kCurrentW + kGap;
     } else {
       u8g2_DrawFrame(g(), x, top, kSize, kSize);
+      x += kSize + kGap;
     }
-    x += kSize + kGap;
   }
 }
+
+constexpr int kMarksTop = 6; // view marks beside a 14 pt title
 
 // Header behind a label. Light theme: a filled bar with the text in paper
 // colour. Dark theme: only a 1 px rule along the bottom, so the inverted frame
@@ -109,7 +114,7 @@ void reading_strip(int y, const Readings &r, bool fahrenheit) {
   char t[24] = "-", rh[16] = "-", hpa[16] = "-", voc[16] = "-", nox[16] = "-";
   if (r.th_ok) {
     const float temp = fahrenheit ? r.temp_c * 9.0f / 5.0f + 32.0f : r.temp_c;
-    snprintf(t, sizeof(t), "%.1f", static_cast<double>(temp));
+    ui_model::format_temp(t, sizeof(t), temp);
     snprintf(rh, sizeof(rh), "%d", static_cast<int>(r.rh + 0.5f));
   }
   if (r.hpa_ok) {
@@ -123,12 +128,15 @@ void reading_strip(int y, const Readings &r, bool fahrenheit) {
   }
   char temp_label[16];
   snprintf(temp_label, sizeof(temp_label), "TEMP %s", fahrenheit ? kDegF : kDegC);
-  const char *labels[5] = {temp_label, "RH %", "HPA", "VOC", "NOX"};
+  const char *labels[5] = {temp_label, "RH %", "hPa", "VOC", "NOx"};
   const char *values[5] = {t, rh, hpa, voc, nox};
   constexpr int kCells = 5;
   constexpr int kGap = 2;
   constexpr int kHeaderH = 14;
   const int cell_w = (W - (kCells - 1) * kGap) / kCells;
+  if (s_state.settings.dark) {
+    box(0, y, W, 2); // top edge of the strip; light theme has the header bars
+  }
   for (int i = 0; i < kCells; ++i) {
     const int x = i * (cell_w + kGap);
     const int w = i == kCells - 1 ? W - x : cell_w;
@@ -140,7 +148,7 @@ void reading_strip(int y, const Readings &r, bool fahrenheit) {
     if (i > 0) {
       box(x - kGap, y + kHeaderH, kGap, H - y - kHeaderH);
     }
-    u8g2_SetFont(g(), u8g2_font_logisoso18_tn);
+    u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
     text_centre(cx, H - 5, values[i]);
   }
 }
@@ -180,7 +188,7 @@ void draw_summary(const Readings &r) {
   constexpr int kFiguresH = 62;
   u8g2_SetFont(g(), u8g2_font_helvB08_tf);
   text(M, 10, "ONE Gen 10");
-  view_marks(3);
+  view_marks(2);
   box(0, kTitleRowH, W, 2);
 
   const int half = (W - 2) / 2;
@@ -197,7 +205,7 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
                  const char *band) {
   u8g2_SetFont(g(), u8g2_font_helvB14_tf);
   text(M, kTitleBase, label);
-  view_marks();
+  view_marks(kMarksTop);
   box(M, kRuleY, W - 2 * M, 4);
 
   constexpr int kFootY = 99;
@@ -264,7 +272,7 @@ void format_uptime(char *out, size_t len) {
 void draw_system() {
   u8g2_SetFont(g(), u8g2_font_helvB14_tf);
   text(M, kTitleBase, "System");
-  view_marks();
+  view_marks(kMarksTop);
   box(M, kRuleY, W - 2 * M, 4);
 
   const NetworkStatus net = network_status();

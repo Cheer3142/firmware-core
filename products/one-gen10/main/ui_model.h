@@ -8,6 +8,7 @@
 #ifndef ONE_GEN10_UI_MODEL_H
 #define ONE_GEN10_UI_MODEL_H
 
+#include <cstddef>
 #include <cstdint>
 
 #include "settings.h"
@@ -61,6 +62,10 @@ int co2_step(int ppm);
 int pm25_step(float ugm3);
 const char *co2_band_name(int step);
 const char *pm25_band_name(int step);
+
+// Temperature for the reading strip: one decimal between -10 and 100,
+// otherwise a whole number, so the text fits the cell.
+void format_temp(char *out, size_t len, float temp);
 
 } // namespace ui_model
 

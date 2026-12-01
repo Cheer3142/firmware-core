@@ -135,3 +135,21 @@ TEST_CASE("Level names follow the LED colours") {
   REQUIRE(std::strcmp(pm25_band_name(pm25_step(300.0f)), "Hazardous") == 0);
   REQUIRE(std::strcmp(co2_band_name(0), "") == 0);
 }
+
+TEST_CASE("Temperature keeps one decimal only while it fits the cell") {
+  char out[16];
+  format_temp(out, sizeof(out), 23.84f);
+  REQUIRE(std::strcmp(out, "23.8") == 0);
+  format_temp(out, sizeof(out), -9.5f);
+  REQUIRE(std::strcmp(out, "-9.5") == 0);
+  format_temp(out, sizeof(out), 99.9f);
+  REQUIRE(std::strcmp(out, "99.9") == 0);
+  format_temp(out, sizeof(out), 99.96f);
+  REQUIRE(std::strcmp(out, "100") == 0);
+  format_temp(out, sizeof(out), 125.0f);
+  REQUIRE(std::strcmp(out, "125") == 0);
+  format_temp(out, sizeof(out), -10.0f);
+  REQUIRE(std::strcmp(out, "-10") == 0);
+  format_temp(out, sizeof(out), -40.0f);
+  REQUIRE(std::strcmp(out, "-40") == 0);
+}
