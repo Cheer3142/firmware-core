@@ -16,10 +16,15 @@ struct Settings {
   bool fahrenheit = false; // temperature unit
   uint8_t refresh_idx = 2; // index into kRefreshSeconds
   bool dark = false;       // white ink on black
+  uint8_t span_idx = 1;    // plot span, index into kSpanSeconds
 };
 
 inline constexpr uint8_t kRefreshCount = 4;
 inline constexpr uint16_t kRefreshSeconds[kRefreshCount] = {5, 15, 30, 60};
+
+// Plot spans: 1 h, 24 h, 7 d, 30 d.
+inline constexpr uint8_t kSpanCount = 4;
+inline constexpr uint32_t kSpanSeconds[kSpanCount] = {3600, 86400, 604800, 2592000};
 
 // Loads the stored settings; defaults for any value not stored or out of range.
 Settings settings_load();

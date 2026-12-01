@@ -9,6 +9,7 @@
 
 #include <cstring>
 
+#include "trend.h"
 #include "ui_model.h"
 
 using namespace ui_model;
@@ -161,4 +162,24 @@ TEST_CASE("Temperature keeps one decimal only while it fits the cell") {
   REQUIRE(std::strcmp(out, "-10") == 0);
   format_temp(out, sizeof(out), -40.0f);
   REQUIRE(std::strcmp(out, "-40") == 0);
+}
+
+TEST_CASE("Plot span cycles 1 h, 24 h, 7 d, 30 d and starts at 24 h") {
+  State s = in_settings(Item::PlotSpan);
+  REQUIRE(std::strcmp(item_name(Item::PlotSpan), "Plot span") == 0);
+  REQUIRE(std::strcmp(item_value(Item::PlotSpan, s.settings), "24 h") == 0);
+  for (const char *expected : {"7 d", "30 d", "1 h", "24 h"}) {
+    const Result r = handle(s, Input::Middle);
+    REQUIRE(r.settings_changed);
+    REQUIRE(r.redraw == Redraw::Partial);
+    REQUIRE(std::strcmp(item_value(Item::PlotSpan, s.settings), expected) == 0);
+  }
+}
+
+TEST_CASE("Every plot span holds the same number of points") {
+  for (int i = 0; i < kSpanCount; ++i) {
+    REQUIRE(kSpanSeconds[i] % Trend::kPoints == 0);
+  }
+  REQUIRE(kSpanSeconds[0] / Trend::kPoints == 20);
+  REQUIRE(kSpanSeconds[3] / Trend::kPoints == 4 * 3600);
 }

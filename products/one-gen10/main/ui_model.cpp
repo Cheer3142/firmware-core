@@ -17,6 +17,7 @@ namespace {
 
 constexpr const char *kFrontlightNames[kFrontlightLevels] = {"Off", "Low", "Med", "High"};
 constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "1 min"};
+constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d", "30 d"};
 
 // Upper limits of each level (inclusive), from the AirGradient LED bar
 // documentation; above the last limit is the last level.
@@ -44,6 +45,9 @@ Redraw change(Item item, Settings &s) {
     return Redraw::Partial;
   case Item::Refresh:
     s.refresh_idx = static_cast<uint8_t>((s.refresh_idx + 1) % kRefreshCount);
+    return Redraw::Partial;
+  case Item::PlotSpan:
+    s.span_idx = static_cast<uint8_t>((s.span_idx + 1) % kSpanCount);
     return Redraw::Partial;
   case Item::Theme:
     s.dark = !s.dark;
@@ -103,6 +107,8 @@ const char *item_name(Item item) {
     return "Temp unit";
   case Item::Refresh:
     return "Refresh";
+  case Item::PlotSpan:
+    return "Plot span";
   case Item::Theme:
     return "Theme";
   default:
@@ -123,6 +129,8 @@ const char *item_value(Item item, const Settings &s) {
                           "C";
   case Item::Refresh:
     return kRefreshNames[s.refresh_idx % kRefreshCount];
+  case Item::PlotSpan:
+    return kSpanNames[s.span_idx % kSpanCount];
   case Item::Theme:
     return s.dark ? "Dark" : "Light";
   default:

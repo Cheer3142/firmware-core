@@ -10,12 +10,12 @@
 
 #include <cstdint>
 
-// Last 24 h of one reading for the plot views: one point per 5 min bucket,
-// the mean of the samples added during that bucket. Held in RAM only.
+// One plot span of one reading: kPoints buckets, each the mean of the samples
+// added while it was open. The caller closes a bucket every span / kPoints
+// seconds, so every span holds the same number of points. Held in RAM only.
 class Trend {
 public:
-  static constexpr int kPoints = 288;
-  static constexpr int kBucketSeconds = 300;
+  static constexpr int kPoints = 180;
 
   // Adds a sample to the open bucket.
   void add(float value);

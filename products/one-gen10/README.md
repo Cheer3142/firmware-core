@@ -22,15 +22,17 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 ## Screens and pads
 
 - **Home:** eight views; left and right step through them and wrap around,
-  middle opens Settings. Marks at the top centre show the current view. A
-  missing sensor shows `not found`; a reading not yet valid shows `-`.
+  middle opens Settings. Every view starts with the same top row: marks for
+  the current view over a full-width rule. A missing sensor shows
+  `not found`; a reading not yet valid shows `-`.
   - **Summary:** CO2 and PM2.5 side by side under black headers (name and
     unit), then temperature, humidity, pressure, VOC and NOx in five cells.
   - **CO2** and **PM2.5:** name and unit at the left, the figure beside them
     in the largest size that fits, and the level name in a black foot band.
-  - **Plots:** CO2, PM2.5, temperature and humidity over the last 24 h, one
-    point per 5 min ([`main/trend.h`](main/trend.h)). Held in RAM, so a
-    restart clears them.
+  - **Plots:** CO2, PM2.5, temperature and humidity over the span chosen in
+    Settings (1 h, 24 h, 7 d or 30 d). Every span keeps 180 points (one per
+    20 s, 8 min, 56 min or 4 h) for all four readings at once, 14,848 B of RAM
+    ([`main/trend.h`](main/trend.h)). A restart clears them.
   - **System:** S/N (WiFi MAC), model, firmware version, uptime and the
     network connection (none in this build).
 - **Fonts:** as on GO, Helvetica for text and Logisoso for metric names and
@@ -43,8 +45,9 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   under a finger.
 - **Settings:** three slots; left and right scroll and wrap around, middle
   changes the centre item or leaves on Exit. Items: Exit, Frontlight
-  (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Theme
-  (Light / Dark). Values are saved in NVS namespace `ui`.
+  (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Plot span
+  (1 h / 24 h / 7 d / 30 d), Theme (Light / Dark). Values are saved in NVS
+  namespace `ui`.
 
 Screen changes use a fast refresh, scrolling and value changes a partial
 refresh, and a theme change a full one. The driver promotes the sixth

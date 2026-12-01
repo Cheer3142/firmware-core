@@ -20,7 +20,7 @@ enum class Screen : uint8_t { Home, Settings };
 enum class Input : uint8_t { Left, Middle, Right };
 
 // Settings carousel items, in scroll order.
-enum class Item : uint8_t { Exit, Frontlight, TempUnit, Refresh, Theme, Count };
+enum class Item : uint8_t { Exit, Frontlight, TempUnit, Refresh, PlotSpan, Theme, Count };
 inline constexpr int kItemCount = static_cast<int>(Item::Count);
 
 // Home views, in scroll order.

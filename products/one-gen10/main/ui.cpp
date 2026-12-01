@@ -11,6 +11,7 @@
 
 #include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
@@ -36,7 +37,7 @@ constexpr int W = epaper::kWidth;
 constexpr int H = epaper::kHeight;
 constexpr int M = 4;           // side margin
 constexpr int kTitleBase = 16; // title baseline
-constexpr int kRuleY = 20;     // rule under the title (System, Settings)
+constexpr int kRuleY = 20;     // rule under the Settings title
 constexpr uint32_t kTaskStack = 6144;
 constexpr uint32_t kIdleWaitMs = 1000;
 
@@ -52,13 +53,11 @@ uint32_t s_shown_seq = 0;
 int64_t s_last_data_us = 0;
 char s_serial[13] = "";
 
-// Plot data, fed from new readings by update_trends().
-Trend s_co2_trend;
-Trend s_pm25_trend;
-Trend s_temp_trend; // degrees C
-Trend s_rh_trend;
+// Plot data for every span, fed from new readings by update_trends().
+enum Metric { kCo2, kPm25, kTempC, kRh, kMetricCount };
+Trend s_trends[kMetricCount][kSpanCount];
+int64_t s_bucket_end_us[kSpanCount] = {};
 uint32_t s_trend_seq = 0;
-int64_t s_bucket_end_us = 0;
 
 u8g2_t *g() { return epaper::canvas(); }
 
@@ -106,7 +105,13 @@ void view_marks(int top) {
   }
 }
 
-constexpr int kMarksTop = 6; // view marks beside a 14 pt title
+// Top row of every Home view: the view marks over a full-width rule.
+constexpr int kHomeTop = 15; // first row below the rule
+
+void home_header() {
+  view_marks(2);
+  box(0, kHomeTop - 2, W, 2);
+}
 
 // Header behind a label. Light theme: a filled bar with the text in paper
 // colour. Dark theme: only a 1 px rule along the bottom, so the inverted frame
@@ -196,11 +201,9 @@ void figure_column(int x, int y, int w, int h, const char *label, const char *un
 // Summary: view marks row, CO2 and PM2.5 side by side with equal weight,
 // then the five other readings. Levels and advice live on the glance views.
 void draw_summary(const Readings &r) {
-  constexpr int kTitleRowH = 13;
-  constexpr int kFiguresY = kTitleRowH + 2;
+  constexpr int kFiguresY = kHomeTop;
   constexpr int kFiguresH = 62;
-  view_marks(2);
-  box(0, kTitleRowH, W, 2);
+  home_header();
 
   const int half = (W - 2) / 2;
   figure_column(0, kFiguresY, half, kFiguresH, "CO2", "ppm", r.co2_present, r.co2_ok, r.co2);
@@ -215,7 +218,7 @@ void draw_summary(const Readings &r) {
 // level name in a foot band.
 void draw_glance(const char *label, const char *unit, bool present, bool ok, int value,
                  const char *band) {
-  view_marks(kMarksTop);
+  home_header();
 
   constexpr int kFootY = 99;
   constexpr int kValueBase = 92;
@@ -273,23 +276,24 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
   u8g2_SetDrawColor(g(), 1);
 }
 
-// Last 24 h of one reading: name and current value on top, the line below
-// with the axis limits on the left and the time span along the bottom. scale
-// and offset convert stored values to the shown unit.
+// One reading over the chosen span: name and current value on top, the line
+// below with the axis limits on the left and the time span along the bottom.
+// scale and offset convert stored values to the shown unit.
 void draw_trend(const char *label, const char *unit, const char *current, const Trend &t,
                 float step, float scale = 1.0f, float offset = 0.0f) {
-  view_marks(kMarksTop);
+  home_header();
+  constexpr int kLabelBase = kHomeTop + 18;
   u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
-  text(M, 18, label);
+  text(M, kLabelBase, label);
   u8g2_SetFont(g(), u8g2_font_helvB08_tf);
   const int unit_w = text_w(unit);
-  text_right(W - M, 18, unit);
+  text_right(W - M, kLabelBase, unit);
   u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
-  text_right(W - M - unit_w - 3, 18, current);
+  text_right(W - M - unit_w - 3, kLabelBase, current);
 
   constexpr int kX0 = 30;
   constexpr int kX1 = W - M - 1;
-  constexpr int kY0 = 25;
+  constexpr int kY0 = kLabelBase + 6;
   constexpr int kY1 = 107;
   u8g2_DrawVLine(g(), kX0, kY0, kY1 - kY0 + 1);
   u8g2_DrawHLine(g(), kX0, kY1, kX1 - kX0 + 1);
@@ -297,9 +301,12 @@ void draw_trend(const char *label, const char *unit, const char *current, const 
     u8g2_DrawPixel(g(), x, kY0);
     u8g2_DrawPixel(g(), x, (kY0 + kY1) / 2);
   }
+  static constexpr const char *kStart[kSpanCount] = {"-1 h", "-24 h", "-7 d", "-30 d"};
+  static constexpr const char *kMiddle[kSpanCount] = {"-30 min", "-12 h", "-3.5 d", "-15 d"};
+  const int span = s_state.settings.span_idx % kSpanCount;
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text(kX0, H - 2, "-24 h");
-  text_centre((kX0 + kX1) / 2, H - 2, "-12 h");
+  text(kX0, H - 2, kStart[span]);
+  text_centre((kX0 + kX1) / 2, H - 2, kMiddle[span]);
   text_right(kX1, H - 2, "now");
 
   float lo = 0;
@@ -363,10 +370,7 @@ void format_uptime(char *out, size_t len) {
 
 // Identity and state for support: one label / value row each.
 void draw_system() {
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-  text(M, kTitleBase, "System");
-  view_marks(kMarksTop);
-  box(M, kRuleY, W - 2 * M, 4);
+  home_header();
 
   const NetworkStatus net = network_status();
   const char *net_label = net.kind == NetworkStatus::Kind::Wifi       ? "WiFi"
@@ -382,7 +386,7 @@ void draw_system() {
       {"Uptime", uptime},
       {net_label, net.connected ? net.name : "Not connected"},
   };
-  constexpr int kFirstBase = 39;
+  constexpr int kFirstBase = kHomeTop + 16;
   constexpr int kRowH = 19;
   for (int i = 0; i < kRows; ++i) {
     const int base = kFirstBase + i * kRowH;
@@ -401,6 +405,7 @@ void draw_system() {
 }
 
 void draw_home(const Readings &r) {
+  const int span = s_state.settings.span_idx % kSpanCount;
   switch (s_state.view) {
   case ui_model::View::Co2: {
     const int step = r.co2_ok ? ui_model::co2_step(r.co2) : 0;
@@ -418,7 +423,7 @@ void draw_home(const Readings &r) {
     if (r.co2_ok) {
       snprintf(cur, sizeof(cur), "%d", r.co2);
     }
-    draw_trend("CO2", "ppm", cur, s_co2_trend, 100);
+    draw_trend("CO2", "ppm", cur, s_trends[kCo2][span], 100);
     break;
   }
   case ui_model::View::Pm25Trend: {
@@ -426,7 +431,7 @@ void draw_home(const Readings &r) {
     if (r.pm_ok) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.pm25 + 0.5f));
     }
-    draw_trend("PM2.5", kUgm3, cur, s_pm25_trend, 5);
+    draw_trend("PM2.5", kUgm3, cur, s_trends[kPm25][span], 5);
     break;
   }
   case ui_model::View::TempTrend: {
@@ -435,8 +440,8 @@ void draw_home(const Readings &r) {
     if (r.th_ok) {
       ui_model::format_temp(cur, sizeof(cur), f ? r.temp_c * 9.0f / 5.0f + 32.0f : r.temp_c);
     }
-    draw_trend("Temp", f ? kDegF : kDegC, cur, s_temp_trend, f ? 2.0f : 1.0f, f ? 1.8f : 1.0f,
-               f ? 32.0f : 0.0f);
+    draw_trend("Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span], f ? 2.0f : 1.0f,
+               f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
     break;
   }
   case ui_model::View::RhTrend: {
@@ -444,7 +449,7 @@ void draw_home(const Readings &r) {
     if (r.th_ok) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.rh + 0.5f));
     }
-    draw_trend("RH", "%", cur, s_rh_trend, 5);
+    draw_trend("RH", "%", cur, s_trends[kRh][span], 5);
     break;
   }
   case ui_model::View::System:
@@ -557,35 +562,38 @@ Redraw apply_presses(Pad first) {
   return redraw;
 }
 
-// Adds new readings to the plot data and closes a bucket every
-// Trend::kBucketSeconds; a bucket with no readings becomes a gap.
+// Adds new readings to the plot data of every span. Each span closes a bucket
+// every kSpanSeconds / Trend::kPoints; a bucket with no readings becomes a gap.
 void update_trends() {
-  constexpr int64_t kBucketUs = static_cast<int64_t>(Trend::kBucketSeconds) * 1000000;
   const int64_t now = esp_timer_get_time();
-  if (s_bucket_end_us == 0) {
-    s_bucket_end_us = now + kBucketUs;
-  }
-  while (now >= s_bucket_end_us) {
-    s_co2_trend.close_bucket();
-    s_pm25_trend.close_bucket();
-    s_temp_trend.close_bucket();
-    s_rh_trend.close_bucket();
-    s_bucket_end_us += kBucketUs;
+  for (int s = 0; s < kSpanCount; ++s) {
+    const int64_t bucket_us = static_cast<int64_t>(kSpanSeconds[s] / Trend::kPoints) * 1000000;
+    if (s_bucket_end_us[s] == 0) {
+      s_bucket_end_us[s] = now + bucket_us;
+    }
+    while (now >= s_bucket_end_us[s]) {
+      for (auto &metric : s_trends) {
+        metric[s].close_bucket();
+      }
+      s_bucket_end_us[s] += bucket_us;
+    }
   }
   const Readings r = readings_get();
   if (r.seq == s_trend_seq) {
     return;
   }
   s_trend_seq = r.seq;
-  if (r.co2_ok) {
-    s_co2_trend.add(static_cast<float>(r.co2));
-  }
-  if (r.pm_ok) {
-    s_pm25_trend.add(r.pm25);
-  }
-  if (r.th_ok) {
-    s_temp_trend.add(r.temp_c);
-    s_rh_trend.add(r.rh);
+  for (int s = 0; s < kSpanCount; ++s) {
+    if (r.co2_ok) {
+      s_trends[kCo2][s].add(static_cast<float>(r.co2));
+    }
+    if (r.pm_ok) {
+      s_trends[kPm25][s].add(r.pm25);
+    }
+    if (r.th_ok) {
+      s_trends[kTempC][s].add(r.temp_c);
+      s_trends[kRh][s].add(r.rh);
+    }
   }
 }
 
@@ -600,6 +608,9 @@ bool data_due() {
 
 void ui_task(void *) {
   render(Redraw::Full);
+  ESP_LOGI(TAG, "plot data %u B, free heap %u B, largest block %u B",
+           static_cast<unsigned>(sizeof(s_trends)), static_cast<unsigned>(esp_get_free_heap_size()),
+           static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
   while (true) {
     update_trends();
     Pad pad;
