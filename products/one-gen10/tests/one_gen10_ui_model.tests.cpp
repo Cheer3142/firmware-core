@@ -204,3 +204,31 @@ TEST_CASE("Sensor status names every sensor that is missing or not reading") {
   sensor_status(out, sizeof(out), r);
   REQUIRE(std::strcmp(out, "Check CO2, PM2.5, T/RH, VOC, hPa") == 0);
 }
+
+TEST_CASE("Layout toggles Full and Minimal and repaints the whole screen") {
+  State s = in_settings(Item::Layout);
+  REQUIRE(std::strcmp(item_name(Item::Layout), "Layout") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Full") == 0);
+  Result r = handle(s, Input::Middle);
+  REQUIRE(r.settings_changed);
+  REQUIRE(r.redraw == Redraw::Fast);
+  REQUIRE(s.settings.minimal);
+  REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Minimal") == 0);
+  r = handle(s, Input::Middle);
+  REQUIRE_FALSE(s.settings.minimal);
+}
+
+TEST_CASE("Faces follow the LED colour of each level") {
+  // CO2: green 1-2, yellow 3, orange 4-5, red 6-7, purple 8, purple-red 9.
+  const int co2_faces[] = {0, 0, 1, 2, 2, 3, 3, 4, 5};
+  for (int step = 1; step <= 9; ++step) {
+    REQUIRE(co2_face(step) == co2_faces[step - 1]);
+  }
+  // PM2.5: green 1-2, yellow 3-4, orange 5-6, red 7-8, purple 9, purple-red 10.
+  const int pm_faces[] = {0, 0, 1, 1, 2, 2, 3, 3, 4, 5};
+  for (int step = 1; step <= 10; ++step) {
+    REQUIRE(pm25_face(step) == pm_faces[step - 1]);
+  }
+  REQUIRE(co2_face(0) == -1);
+  REQUIRE(pm25_face(0) == -1);
+}

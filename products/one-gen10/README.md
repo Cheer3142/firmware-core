@@ -27,8 +27,17 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   `not found`; a reading not yet valid shows `-`.
   - **Summary:** CO2 and PM2.5 side by side under black headers (name and
     unit), then temperature, humidity, pressure, VOC and NOx in five cells.
+    With Layout set to Minimal: no bars or grid; CO2 and PM2.5 as large
+    figures under a small name and unit, a thin rule, then temperature,
+    humidity (drop icon) and pressure with units only, and VOC over NOx in
+    small type at the right.
   - **CO2** and **PM2.5:** name and unit at the left, the figure beside them
     in the largest size that fits, and the level name in a black foot band.
+    With Layout set to Minimal: an 80 px face for the level on the left
+    instead of its name; on the right the name and unit, and the figure below
+    them at 50 px (38 px for five digits). Six faces (Good to Hazardous) follow
+    the LED colour of each level ([`main/faces.cpp`](main/faces.cpp), 800 B
+    each).
   - **Plots:** CO2, PM2.5, temperature and humidity over the span chosen in
     Settings (1 h, 24 h or 7 d). The top row gives the name, then min and
     max of the span in brackets (of the stored points), then the current
@@ -50,7 +59,9 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 - **Settings:** three slots; left and right scroll and wrap around, middle
   changes the centre item or leaves on Exit. Items: Exit, Frontlight
   (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Plot span
-  (1 h / 24 h / 7 d), Theme (Light / Dark). Values are saved in NVS
+  (1 h / 24 h / 7 d), Theme (Light / Dark), Layout (Full / Minimal; Minimal
+  drops the Settings title, shows only the item name in the side slots and
+  the pad legend as symbols). Values are saved in NVS
   namespace `ui`.
 
 Screen changes use a fast refresh, scrolling and value changes a partial

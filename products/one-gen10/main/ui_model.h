@@ -21,7 +21,16 @@ enum class Screen : uint8_t { Home, Settings };
 enum class Input : uint8_t { Left, Middle, Right };
 
 // Settings carousel items, in scroll order.
-enum class Item : uint8_t { Exit, Frontlight, TempUnit, Refresh, PlotSpan, Theme, Count };
+enum class Item : uint8_t {
+  Exit,
+  Frontlight,
+  TempUnit,
+  Refresh,
+  PlotSpan,
+  Theme,
+  Layout,
+  Count
+};
 inline constexpr int kItemCount = static_cast<int>(Item::Count);
 
 // Home views, in scroll order.
@@ -73,6 +82,11 @@ int co2_step(int ppm);
 int pm25_step(float ugm3);
 const char *co2_band_name(int step);
 const char *pm25_band_name(int step);
+
+// Face (0 Good .. 5 Hazardous) for a level, by its LED colour: green, yellow,
+// orange, red, purple, purple-red. -1 for no level (step 0).
+int co2_face(int step);
+int pm25_face(int step);
 
 // Temperature for the reading strip: one decimal between -10 and 100,
 // otherwise a whole number, so the text fits the cell.

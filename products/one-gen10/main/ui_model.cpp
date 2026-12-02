@@ -53,6 +53,9 @@ Redraw change(Item item, Settings &s) {
   case Item::Theme:
     s.dark = !s.dark;
     return Redraw::Full; // every pixel flips; a partial refresh would ghost
+  case Item::Layout:
+    s.minimal = !s.minimal;
+    return Redraw::Fast; // the legend changes shape
   default:
     return Redraw::None;
   }
@@ -112,6 +115,8 @@ const char *item_name(Item item) {
     return "Plot span";
   case Item::Theme:
     return "Theme";
+  case Item::Layout:
+    return "Layout";
   default:
     return "";
   }
@@ -134,6 +139,8 @@ const char *item_value(Item item, const Settings &s) {
     return kSpanNames[s.span_idx % kSpanCount];
   case Item::Theme:
     return s.dark ? "Dark" : "Light";
+  case Item::Layout:
+    return s.minimal ? "Minimal" : "Full";
   default:
     return "";
   }
@@ -159,6 +166,16 @@ int pm25_step(float ugm3) {
 
 const char *co2_band_name(int step) {
   return step >= 1 && step <= kCo2Levels ? kCo2Names[step - 1] : "";
+}
+
+int co2_face(int step) {
+  constexpr int kFaces[kCo2Levels] = {0, 0, 1, 2, 2, 3, 3, 4, 5};
+  return step >= 1 && step <= kCo2Levels ? kFaces[step - 1] : -1;
+}
+
+int pm25_face(int step) {
+  constexpr int kFaces[kPm25Levels] = {0, 0, 1, 1, 2, 2, 3, 3, 4, 5};
+  return step >= 1 && step <= kPm25Levels ? kFaces[step - 1] : -1;
 }
 
 const char *pm25_band_name(int step) {

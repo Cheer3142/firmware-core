@@ -2,6 +2,7 @@ idf_component_register(
     SRCS "main.cpp"
          "epaper.cpp"
          "ext_watchdog.cpp"
+         "faces.cpp"
          "fonts_large.c"
          "frontlight.cpp"
          "readings.cpp"

@@ -22,6 +22,7 @@ constexpr const char *kKeyFahrenheit = "fahrenheit";
 constexpr const char *kKeyRefresh = "refresh";
 constexpr const char *kKeyDark = "dark";
 constexpr const char *kKeySpan = "span";
+constexpr const char *kKeyMinimal = "minimal";
 
 uint8_t get_u8(nvs_handle_t h, const char *key, uint8_t fallback, uint8_t limit) {
   uint8_t v = fallback;
@@ -44,6 +45,7 @@ Settings settings_load() {
   s.refresh_idx = get_u8(h, kKeyRefresh, s.refresh_idx, kRefreshCount);
   s.dark = get_u8(h, kKeyDark, 0, 2) != 0;
   s.span_idx = get_u8(h, kKeySpan, s.span_idx, kSpanCount);
+  s.minimal = get_u8(h, kKeyMinimal, 0, 2) != 0;
   nvs_close(h);
   return s;
 }
@@ -59,6 +61,7 @@ void settings_save(const Settings &s) {
   nvs_set_u8(h, kKeyRefresh, s.refresh_idx);
   nvs_set_u8(h, kKeyDark, s.dark ? 1 : 0);
   nvs_set_u8(h, kKeySpan, s.span_idx);
+  nvs_set_u8(h, kKeyMinimal, s.minimal ? 1 : 0);
   if (nvs_commit(h) != ESP_OK) {
     ESP_LOGW(TAG, "NVS commit failed");
   }

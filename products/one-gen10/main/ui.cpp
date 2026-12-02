@@ -19,6 +19,7 @@
 
 #include "board_config.h"
 #include "epaper.h"
+#include "faces.h"
 #include "frontlight.h"
 #include "network.h"
 #include "readings.h"
@@ -217,6 +218,48 @@ void draw_summary(const Readings &r) {
 // One reading, large enough to read across the room: name (Logisoso) and unit
 // at the left, the figure beside them in the largest size that fits, the
 // level name in a foot band.
+// Minimal glance: the level's face on the left in place of the level name;
+// on the right the name and unit, and the figure below them at 50 px.
+void draw_glance_minimal(const char *label, const char *unit, bool present, bool ok, int value,
+                         int face) {
+  home_header();
+  constexpr int kFaceCy = kHomeTop + (H - kHomeTop) / 2;
+  constexpr int kAreaX = M + kFaceSize + 6;
+  constexpr int kAreaW = W - M - kAreaX;
+  constexpr int kAreaCx = kAreaX + kAreaW / 2;
+  constexpr int kNameBase = kHomeTop + 22;
+  constexpr int kValueBase = kFaceCy + 34;
+  constexpr int kFitMargin = 6; // Logisoso glyphs reach past their advance width
+
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  const int name_w = text_w(label);
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  const int unit_w = text_w(unit);
+  const int name_x = kAreaCx - (name_w + 4 + unit_w) / 2;
+  text(name_x + name_w + 4, kNameBase, unit);
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  text(name_x, kNameBase, label);
+
+  if (!present) {
+    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    text_centre(kAreaCx, kFaceCy + 7, "Sensor not found");
+    return;
+  }
+  if (ok && face >= 0) {
+    draw_face(g(), M + kFaceSize / 2, kFaceCy, face);
+  }
+  char v[16] = "-";
+  if (ok) {
+    snprintf(v, sizeof(v), "%d", value);
+  }
+  // 50 px for every figure; 38 px when it does not fit (five digits).
+  u8g2_SetFont(g(), u8g2_font_logisoso50_tn);
+  if (text_w(v) + kFitMargin > kAreaW) {
+    u8g2_SetFont(g(), u8g2_font_logisoso38_tn);
+  }
+  text_centre(kAreaCx, kValueBase, v);
+}
+
 void draw_glance(const char *label, const char *unit, bool present, bool ok, int value,
                  const char *band) {
   home_header();
@@ -301,8 +344,9 @@ constexpr SpanAxis kSpanAxes[kSpanCount] = {
 
 // One reading over the chosen span. Top row: name, (min max) of the span,
 // current value and unit. When the row is too wide the name falls back to
-// short_label, then the brackets drop their words, then they are left out. Below: the line with the axis limits on the left and time ticks
-// along the bottom. scale and offset convert stored values to the shown unit.
+// short_label, then the brackets drop their words, then they are left out.
+// Below: the line with the axis limits on the left and time ticks along the
+// bottom. scale and offset convert stored values to the shown unit.
 void draw_trend(const char *label, const char *short_label, const char *unit, const char *current,
                 const Trend &t, float step, bool temperature = false, float scale = 1.0f,
                 float offset = 0.0f) {
@@ -468,7 +512,130 @@ const char *reset_reason_name() {
   }
 }
 
-// Identity and state for support: one label / value row each.
+// Small water drop, bottom centre at (cx, base), for humidity without a label.
+void drop_icon(int cx, int base) {
+  u8g2_DrawTriangle(g(), cx, base - 9, cx - 3, base - 4, cx + 4, base - 4);
+  u8g2_DrawDisc(g(), cx, base - 3, 3, U8G2_DRAW_ALL);
+}
+
+// Minimal summary: no bars or grid. CO2 and PM2.5 as large figures under a
+// small name and unit, a thin rule, then temperature, humidity and pressure
+// with units only, and VOC over NOx in small type (they have no unit), spread
+// evenly across one row.
+void draw_summary_minimal(const Readings &r) {
+  home_header();
+  constexpr int kNameBase = kHomeTop + 13;
+  constexpr int kFigureBase = kNameBase + 42;
+  constexpr int kRuleY = kFigureBase + 8;
+  constexpr int kRowBase = H - 9;
+  const int half = W / 2;
+
+  const struct {
+    int x;
+    const char *name;
+    const char *unit;
+    bool present;
+    bool ok;
+    int value;
+  } figures[] = {
+      {M, "CO2", "ppm", r.co2_present, r.co2_ok, r.co2},
+      {half + M, "PM2.5", kUgm3, r.pm_present, r.pm_ok, static_cast<int>(r.pm25 + 0.5f)},
+  };
+  for (const auto &f : figures) {
+    u8g2_SetFont(g(), u8g2_font_helvB10_tf);
+    const int name_w = text_w(f.name);
+    text(f.x, kNameBase, f.name);
+    if (f.present) {
+      u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+      text(f.x + name_w + 4, kNameBase, f.unit);
+    }
+    if (!f.present) {
+      u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+      text(f.x, kFigureBase - 12, "not found");
+      continue;
+    }
+    char v[16] = "-";
+    if (f.ok) {
+      snprintf(v, sizeof(v), "%d", f.value);
+    }
+    u8g2_SetFont(g(), u8g2_font_logisoso38_tn);
+    text(f.x, kFigureBase, v);
+  }
+  u8g2_DrawHLine(g(), M, kRuleY, W - 2 * M);
+
+  const bool fahrenheit = s_state.settings.fahrenheit;
+  char t[16] = "-", rh[16] = "-", hpa[16] = "-", voc[16] = "-", nox[16] = "-";
+  if (r.th_ok) {
+    ui_model::format_temp(t, sizeof(t), fahrenheit ? r.temp_c * 9.0f / 5.0f + 32.0f : r.temp_c);
+    snprintf(rh, sizeof(rh), "%d", static_cast<int>(r.rh + 0.5f));
+  }
+  if (r.hpa_ok) {
+    snprintf(hpa, sizeof(hpa), "%d", static_cast<int>(r.hpa + 0.5f));
+  }
+  if (r.voc_ok) {
+    snprintf(voc, sizeof(voc), "%d", r.voc);
+  }
+  if (r.nox_ok) {
+    snprintf(nox, sizeof(nox), "%d", r.nox);
+  }
+  // Temperature, humidity (drop icon in front) and pressure: value, then unit.
+  constexpr int kItems = 3;
+  constexpr int kDropW = 9;
+  const struct {
+    const char *value;
+    const char *unit;
+    bool drop;
+  } items[kItems] = {
+      {t, fahrenheit ? kDegF : kDegC, false},
+      {rh, "%", true},
+      {hpa, "hPa", false},
+  };
+  int widths[kItems];
+  int total = 0;
+  for (int i = 0; i < kItems; ++i) {
+    u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+    int w = text_w(items[i].unit) + 1;
+    u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+    w += text_w(items[i].value) + (items[i].drop ? kDropW : 0);
+    widths[i] = w;
+    total += w;
+  }
+
+  // VOC over NOx: names left, values right-aligned so the digits line up.
+  constexpr int kGasLineH = 10;
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  const int gas_name_w = text_w("VOC") > text_w("NOx") ? text_w("VOC") : text_w("NOx");
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  const int gas_value_w = text_w(voc) > text_w(nox) ? text_w(voc) : text_w(nox);
+  const int gas_w = gas_name_w + 4 + gas_value_w;
+  total += gas_w;
+
+  const int gap = (W - 2 * M - total) / kItems;
+  int x = M;
+  for (int i = 0; i < kItems; ++i) {
+    int cx = x;
+    if (items[i].drop) {
+      drop_icon(cx + 3, kRowBase);
+      cx += kDropW;
+    }
+    u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+    text(cx, kRowBase, items[i].value);
+    cx += text_w(items[i].value) + 1;
+    u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+    text(cx, kRowBase, items[i].unit);
+    x += widths[i] + gap;
+  }
+  const int gas_x = W - M - gas_w;
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text(gas_x, kRowBase - kGasLineH, "VOC");
+  text(gas_x, kRowBase, "NOx");
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  text_right(W - M, kRowBase - kGasLineH, voc);
+  text_right(W - M, kRowBase, nox);
+}
+
+// Identity and state for support: one label / value row each, joined by a
+// dot leader.
 void draw_system(const Readings &r) {
   home_header();
 
@@ -501,7 +668,12 @@ void draw_system(const Readings &r) {
     if (text_w(rows[i][1]) > W - 2 * M - label_w - 8) {
       u8g2_SetFont(g(), u8g2_font_helvB08_tf);
     }
+    const int value_w = text_w(rows[i][1]);
     text_right(W - M, base, rows[i][1]);
+    // Dot leader from the label to the value.
+    for (int x = M + label_w + 4; x <= W - M - value_w - 4; x += 3) {
+      u8g2_DrawPixel(g(), x, base);
+    }
   }
 }
 
@@ -510,13 +682,21 @@ void draw_home(const Readings &r) {
   switch (s_state.view) {
   case ui_model::View::Co2: {
     const int step = r.co2_ok ? ui_model::co2_step(r.co2) : 0;
-    draw_glance("CO2", "ppm", r.co2_present, r.co2_ok, r.co2, ui_model::co2_band_name(step));
+    if (s_state.settings.minimal) {
+      draw_glance_minimal("CO2", "ppm", r.co2_present, r.co2_ok, r.co2, ui_model::co2_face(step));
+    } else {
+      draw_glance("CO2", "ppm", r.co2_present, r.co2_ok, r.co2, ui_model::co2_band_name(step));
+    }
     break;
   }
   case ui_model::View::Pm25: {
     const int step = r.pm_ok ? ui_model::pm25_step(r.pm25) : 0;
-    draw_glance("PM2.5", kUgm3, r.pm_present, r.pm_ok, static_cast<int>(r.pm25 + 0.5f),
-                ui_model::pm25_band_name(step));
+    const int pm = static_cast<int>(r.pm25 + 0.5f);
+    if (s_state.settings.minimal) {
+      draw_glance_minimal("PM2.5", kUgm3, r.pm_present, r.pm_ok, pm, ui_model::pm25_face(step));
+    } else {
+      draw_glance("PM2.5", kUgm3, r.pm_present, r.pm_ok, pm, ui_model::pm25_band_name(step));
+    }
     break;
   }
   case ui_model::View::Co2Trend: {
@@ -557,7 +737,11 @@ void draw_home(const Readings &r) {
     draw_system(r);
     break;
   default:
-    draw_summary(r);
+    if (s_state.settings.minimal) {
+      draw_summary_minimal(r);
+    } else {
+      draw_summary(r);
+    }
     break;
   }
 }
@@ -575,6 +759,12 @@ void draw_slot(int x, int w, int item_index, bool centre) {
     frame2(x, kTop, w, kSlotH);
   }
   const int cx = x + w / 2;
+  if (!centre && s_state.settings.minimal) {
+    // Minimal layout: a side slot names its item only, centred.
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+    text_centre(cx, kTop + kSlotH / 2 + 4, ui_model::item_name(item));
+    return;
+  }
   u8g2_SetFont(g(), centre ? u8g2_font_helvB08_tf : u8g2_font_helvR08_tr);
   text_centre(cx, kTop + 19, ui_model::item_name(item));
   u8g2_SetFont(g(), centre ? u8g2_font_helvB14_tf : u8g2_font_helvB12_tf);
@@ -583,8 +773,11 @@ void draw_slot(int x, int w, int item_index, bool centre) {
 }
 
 void draw_settings() {
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-  text(M, kTitleBase, "Settings");
+  // Minimal layout: no title, only the position and the rule.
+  if (!s_state.settings.minimal) {
+    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    text(M, kTitleBase, "Settings");
+  }
   char pos[24];
   snprintf(pos, sizeof(pos), "%d / %d", s_state.item + 1, ui_model::kItemCount);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
@@ -595,8 +788,15 @@ void draw_settings() {
   draw_slot(72, 106, s_state.item, true);
   draw_slot(182, W - M - 182, ui_model::wrap(s_state.item, 1), false);
 
-  // Pad legend laid out like the pads: left, middle, right.
+  // Pad legend laid out like the pads: left, middle, right. Minimal layout:
+  // the symbols only.
   constexpr int kLegendBase = 116;
+  if (s_state.settings.minimal) {
+    triangle_left(M, kLegendBase);
+    u8g2_DrawDisc(g(), W / 2, kLegendBase - 4, 3, U8G2_DRAW_ALL);
+    triangle_right(W - M - 5, kLegendBase);
+    return;
+  }
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   triangle_left(M, kLegendBase);
   text(M + 9, kLegendBase, "prev");

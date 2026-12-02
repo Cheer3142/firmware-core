@@ -17,6 +17,7 @@ struct Settings {
   uint8_t refresh_idx = 2; // index into kRefreshSeconds
   bool dark = false;       // white ink on black
   uint8_t span_idx = 1;    // plot span, index into kSpanSeconds
+  bool minimal = false;    // Minimal layout: less text, other summary design
 };
 
 inline constexpr uint8_t kRefreshCount = 4;
