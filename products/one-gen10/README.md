@@ -1,9 +1,20 @@
 # ONE gen 10
 
 Firmware for the AirGradient ONE gen 10 indoor monitor (ESP32-C5). This build
-covers the screen and the touch pads only: the Home views and the Settings
-screen, the sensors that feed them, the frontlight and the pad LEDs. There is
-no WiFi, cloud upload, OTA or LED bar yet.
+covers the Home views and the Settings screen, the sensors that feed them, the
+frontlight, the pad LEDs, WiFi with the saved networks and firmware updates
+(OTA). There is no WiFi provisioning, cloud upload or LED bar yet.
+
+## Firmware updates
+
+[`main/ota.cpp`](main/ota.cpp) joins WiFi through `airgradient-wifi` (saved
+networks; when the list is empty, the station config already in NVS is
+imported once), then checks `hw.airgradient.com` once an hour through
+`airgradient-ota` and restarts into a new image. App rollback is on: a new
+image marks itself valid once WiFi works, otherwise the bootloader returns to
+the previous one. `airgradient-ota` requires `airgradient-ble`, so NimBLE is
+enabled; no code uses BLE yet, so none of it is linked. The URL is `http://`
+for now.
 
 ## Hardware
 

@@ -4,13 +4,20 @@ set(EXTRA_COMPONENT_DIRS
     "${CMAKE_CURRENT_LIST_DIR}/../../components"
 )
 
+# airgradient-ota requires airgradient-ble, which needs NimBLE enabled in
+# sdkconfig.defaults.
 set(COMPONENTS
     main
+    airgradient-ble
     airgradient-common
+    airgradient-config
     airgradient-gpio
+    airgradient-ota
     airgradient-sensors
     airgradient-serial
     airgradient-watchdog
+    airgradient-wifi
+    esp-nimble-cpp
     sensirion-gas-index-algorithm
     u8g2
 )

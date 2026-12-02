@@ -5,6 +5,8 @@ idf_component_register(
          "faces.cpp"
          "fonts_large.c"
          "frontlight.cpp"
+         "network.cpp"
+         "ota.cpp"
          "readings.cpp"
          "sensors.cpp"
          "settings.cpp"
@@ -12,18 +14,28 @@ idf_component_register(
          "trend.cpp"
          "ui.cpp"
          "ui_model.cpp"
+         "wifi_sta.cpp"
     INCLUDE_DIRS "."
     REQUIRES airgradient-common
+             airgradient-config
              airgradient-gpio
+             airgradient-ota
              airgradient-sensors
              airgradient-serial
              airgradient-watchdog
+             airgradient-wifi
+             app_update
+             esp_app_format
              esp_driver_gpio
              esp_driver_i2c
              esp_driver_ledc
              esp_driver_spi
              esp_driver_uart
+             esp_event
+             esp_netif
+             esp_system
              esp_timer
+             esp_wifi
              nvs_flash
              sensirion-gas-index-algorithm
              u8g2

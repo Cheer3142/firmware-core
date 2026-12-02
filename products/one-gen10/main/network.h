@@ -16,8 +16,7 @@ struct NetworkStatus {
   const char *name = ""; // WiFi SSID or cellular operator
 };
 
-// This firmware has no WiFi or cellular stack yet, so there is never a
-// connection to report.
-inline NetworkStatus network_status() { return NetworkStatus{}; }
+// Current WiFi connection; kind is Wifi once a station network is saved.
+NetworkStatus network_status();
 
 #endif // ONE_GEN10_NETWORK_H

@@ -13,6 +13,7 @@
 #include "board_config.h"
 #include "ext_watchdog.h"
 #include "frontlight.h"
+#include "ota.h"
 #include "sensors.h"
 #include "touch.h"
 #include "ui.h"
@@ -54,4 +55,5 @@ extern "C" void app_main() {
     sensors_start(bus);
   }
   ui_start(pads);
+  ota_start();
 }

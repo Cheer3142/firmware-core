@@ -52,6 +52,12 @@ inline constexpr uint32_t kSensorPowerUpMs = 1000;
 inline constexpr uint32_t kSgpSampleMs = 1000;
 inline constexpr uint32_t kMeasureMs = 5000;
 
+// WiFi and firmware updates.
+inline constexpr uint32_t kWifiConnectTimeoutMs = 30000;
+inline constexpr uint32_t kWifiReconnectMs = 30000; // new attempt while offline
+inline constexpr const char *kOtaDomain = "hw.airgradient.com";
+inline constexpr uint32_t kOtaCheckIntervalMs = 60 * 60 * 1000; // once an hour
+
 // Model number shown on the System page.
 inline constexpr const char *kModel = "I-10PSL-DE";
 
