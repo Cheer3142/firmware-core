@@ -332,7 +332,7 @@ TEST_CASE("WiFi setup opens over BLE; left / right switch, middle goes back") {
 
 TEST_CASE("Offline mode turns WiFi off and asks for a restart") {
   State s = in_settings(Item::Wifi);
-  REQUIRE(std::strcmp(item_name(Item::Wifi), "Offline") == 0);
+  REQUIRE(std::strcmp(item_name(Item::Wifi), "Offline mode") == 0);
   REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Disable") == 0);
   handle(s, Input::Middle);
   handle(s, Input::Right);

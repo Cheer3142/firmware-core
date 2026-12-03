@@ -1014,8 +1014,7 @@ void draw_wifi_setup() {
   }
   if (!s_state.settings.minimal) {
     u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-    text_right(icon_x - 3, kTitleBase - 2,
-               hotspot ? "Connect to Wi-Fi by Hotspot" : "Connect to Wi-Fi by App");
+    text_right(icon_x - 3, kTitleBase - 2, hotspot ? "Hotspot" : "App");
   }
   box(M, kRuleY, W - 2 * M, 4);
 

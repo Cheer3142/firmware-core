@@ -213,7 +213,7 @@ const char *item_name(Item item) {
   case Item::Layout:
     return "Layout";
   case Item::Wifi:
-    return "Offline";
+    return "Offline mode";
   case Item::Cloud:
     return "Cloud";
   case Item::WifiSetup:

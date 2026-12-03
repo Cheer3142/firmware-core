@@ -31,7 +31,7 @@ Pads pressed meanwhile are dropped. Waits and timeouts are in
   image. App rollback is on: a new image marks itself valid once WiFi works,
   otherwise the bootloader returns to the previous one. The URL is `http://`
   for now.
-- **Offline mode:** Settings > Offline Enable saves the choice and restarts; the
+- **Offline mode:** Settings > Offline mode Enable saves the choice and restarts; the
   task then marks the image valid and ends, so WiFi and the cloud stay off.
 - **While WiFi setup is open** BLE or the hotspot holds much of the heap, so
   the scheduled fetch, upload and update check wait until it closes. Only the
@@ -98,7 +98,7 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Plot span
   (1 h / 24 h / 7 d), Theme (Light / Dark), Layout (Full / Minimal; Minimal
   drops the Settings title, shows only the item name in the side slots and
-  the pad legend as symbols), Offline (Enable / Disable: WiFi and cloud off,
+  the pad legend as symbols), Offline mode (Enable / Disable: WiFi and cloud off,
   restarts), Cloud (Enable / Disable), WiFi setup. Offline, Cloud and Layout
   ask first on a Confirm page (No / Yes, No chosen; left No, right Yes,
   middle applies). Values are saved in NVS namespace `ui`.
@@ -112,7 +112,7 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   192.168.4.1); middle opens it. On the setup page a QR at the right links to
   the app or joins the hotspot, the text follows GO ("Scan to get the app",
   "Scan to join hotspot", "Waiting for app...", "Connect failed - try
-  again"), the top right names the way with its icon (icon only in Minimal),
+  again"), the top right names the way (App / Hotspot) with its icon (icon only in Minimal),
   left / right switch to the other way and middle closes setup. The network
   is saved and joined, and the client's "disable cloud" choice sets Cloud;
   setup closes by itself after 5 minutes. In offline mode the page says so

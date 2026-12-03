@@ -30,7 +30,7 @@ enum class Item : uint8_t {
   PlotSpan,
   Theme,
   Layout,
-  Wifi,  // offline mode (WiFi and cloud off), shown as Offline
+  Wifi,  // offline mode (WiFi and cloud off), shown as Offline mode
   Cloud, // AirGradient server connection
   WifiSetup,
   Count
