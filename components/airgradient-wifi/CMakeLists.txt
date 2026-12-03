@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "services/wifi_manager.cpp"
+         "services/wifi_station_service.cpp"
          "services/wifi_credential_store.cpp"
          "drivers/esp_wifi_hal.cpp"
     INCLUDE_DIRS "."

@@ -51,7 +51,7 @@ components/airgradient-wifi/
 
 - `hal/` — abstract `WifiHal` interface (DI seam, mocked in host tests)
 - `types/` — public enums, structs, callbacks, sentinels
-- `services/` — `WifiManager` (pure C++, host-testable)
+- `services/` — `WifiManager` and `WifiStationService` (pure C++, host-testable)
 - `drivers/` — `EspWifiHal` (ESP-IDF backed implementation)
 - `tests/` — host-side tests owned by this component
 
@@ -61,6 +61,7 @@ components/airgradient-wifi/
 #include "hal/wifi_hal.h"
 #include "types/wifi_types.h"
 #include "services/wifi_manager.h"
+#include "services/wifi_station_service.h"
 #include "drivers/esp_wifi_hal.h"
 ```
 
@@ -68,7 +69,8 @@ Guideline:
 
 - include from `types/` for shared enums, structs, callbacks
 - include from `hal/` only when implementing or mocking the HAL
-- include from `services/` for the product-facing API (`WifiManager`)
+- include from `services/` for the product-facing API (`WifiManager`,
+  `WifiStationService`)
 - include from `drivers/` only when instantiating `EspWifiHal`
 
 ## Design
@@ -219,6 +221,31 @@ The component exposes one Kconfig knob under **AirGradient Wi-Fi** in
 - `espressif/mdns` — managed component declared in `idf_component.yml`;
   IDF 5.x moved mDNS out of the core tree
 
+### Keeping The Station Up
+
+`WifiStationService` wraps a `WifiManager` for a product that should stay on
+its saved networks. `start()` switches to station mode and auto-connects;
+`tick(now_ms)`, called about once a second from a product task, starts a new
+auto-connect attempt every `reconnect_interval_ms` (default 30 s) while
+disconnected, since `WifiManager` stops after its own retries and after
+reasons it does not retry. `connected()` and `set_on_change()` follow got-IP
+and disconnect.
+
+While another owner uses the radio (WiFi setup through
+`airgradient-provisioning`), the product calls `hold()`; no attempts are
+made. `release(now_ms, connected)` installs the station callbacks again,
+since the other owner replaces them, and takes the connection state from the
+caller; when not connected, the next `tick()` tries at once. The service has
+no task or timer of its own, so it is host-tested with a fake clock.
+
+```cpp
+WifiStationService station(wifi, {30'000});
+station.set_on_change([](bool up) { /* got IP / lost */ });
+station.start(now_ms());
+// network task, once a second:
+station.tick(now_ms());
+```
+
 ## Tests
 
 Host tests live in `components/airgradient-wifi/tests/` and run through
@@ -241,6 +268,9 @@ the top-level [tests runner](../../tests/README.md). They cover:
 - `set_mode` leaving STA emits `requested_by_user` and swallows the
   driver echo (no phantom retry in non-STA mode)
 - `status_snapshot` zeroes STA-only fields when disconnected
+- `WifiStationService`: start with and without saved networks, reconnect
+  interval (including a wrapping clock), hold / release with the caller's
+  connection state, callbacks installed again on release
 
 Hardware-only behaviour (real STA association, AP DHCP, mDNS resolution,
 static IP application, power-save effects, NVS clear) requires manual

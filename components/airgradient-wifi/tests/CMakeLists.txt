@@ -32,6 +32,7 @@ endif()
 
 add_library(wifi_test_support
     "${AIRGRADIENT_REPO_ROOT}/components/airgradient-wifi/services/wifi_manager.cpp"
+    "${AIRGRADIENT_REPO_ROOT}/components/airgradient-wifi/services/wifi_station_service.cpp"
     "${AIRGRADIENT_REPO_ROOT}/components/airgradient-wifi/services/wifi_credential_store.cpp"
 )
 
@@ -47,6 +48,7 @@ add_executable(airgradient_wifi_tests
     wifi_types.tests.cpp
     wifi_manager.tests.cpp
     wifi_credential_store.tests.cpp
+    wifi_station_service.tests.cpp
 )
 
 target_include_directories(airgradient_wifi_tests PRIVATE
