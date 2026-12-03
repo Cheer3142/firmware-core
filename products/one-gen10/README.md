@@ -23,7 +23,7 @@ is no LED bar yet.
   for now.
 - **Offline mode:** Settings > WiFi Off saves the choice and restarts; the
   task then marks the image valid and ends, so WiFi and the cloud stay off.
-- **While WiFi setup is open** the hotspot and BLE hold most of the heap, so
+- **While WiFi setup is open** BLE or the hotspot holds much of the heap, so
   the scheduled fetch, upload and update check wait until it closes. Only the
   check right after a network is joined runs, to send the app its status.
 - **State:** No WiFi, Server lost (last fetch or upload failed) and Not
@@ -90,15 +90,15 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   drops the Settings title, shows only the item name in the side slots and
   the pad legend as symbols), WiFi (On / Off: offline mode, restarts), Cloud
   (On / Off), WiFi setup. Values are saved in NVS namespace `ui`.
-- **WiFi setup:** middle on WiFi setup opens an open hotspot
-  `airgradient-<serial>` with the captive portal from
-  `airgradient-provisioning`, and BLE for the AirGradient app at the same
-  time; the first client picks one and the other closes. The page shows the
-  steps (join the hotspot, open 192.168.4.1, pick the network, or use the
-  app), then Joining, Connected or Closed. The network is saved and joined,
-  and the client's "disable cloud" choice sets Cloud; any pad closes the
-  setup, and it closes by itself after 5 minutes. With WiFi off the page says
-  so and nothing opens.
+- **WiFi setup:** setup from `airgradient-provisioning`, one way at a time
+  (both together leave too little heap for TLS). Middle on WiFi setup opens
+  BLE for the AirGradient app; left / right switch to an open hotspot
+  `airgradient-<serial>` with a captive portal on 192.168.4.1 and back;
+  middle closes setup and returns to Settings. The page shows the steps for
+  the open way, then Joining, Connected or Closed, with the pad legend at the
+  bottom. The network is saved and joined, and the client's "disable cloud"
+  choice sets Cloud; setup closes by itself after 5 minutes. With WiFi off
+  the page says so and nothing opens.
 
 Screen and view changes use a fast refresh, scrolling and value changes a
 partial refresh, and a theme change a full one. The driver promotes the 21st
