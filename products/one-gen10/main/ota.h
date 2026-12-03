@@ -8,12 +8,13 @@
 #ifndef ONE_GEN10_OTA_H
 #define ONE_GEN10_OTA_H
 
-// Starts the network task: joins WiFi with the saved credentials, marks a
-// freshly updated image valid once WiFi works (the bootloader rolls back an
-// image that never does), starts the clock (SNTP), then checks the
-// AirGradient server for a firmware update every board::kOtaCheckIntervalMs
-// and restarts into a new image.
-// NVS must be initialised already.
-void ota_start();
+// Marks a freshly updated image valid. The bootloader rolls back an image that
+// is never marked, so the network task calls this once WiFi works (or at start
+// in offline mode).
+void ota_confirm_running_image();
+
+// One update check against the AirGradient server. True when a new image is
+// staged as the boot partition; the caller restarts into it.
+bool ota_check(const char *serial);
 
 #endif // ONE_GEN10_OTA_H

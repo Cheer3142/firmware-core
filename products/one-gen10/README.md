@@ -2,20 +2,32 @@
 
 Firmware for the AirGradient ONE gen 10 indoor monitor (ESP32-C5). This build
 covers the Home views and the Settings screen, the sensors that feed them, the
-frontlight, the pad LEDs, WiFi (saved networks, setup hotspot), firmware
-updates (OTA) and a clock for the plots. There is no BLE provisioning, cloud
-upload or LED bar yet.
+frontlight, the pad LEDs, WiFi (saved networks, setup over a hotspot or BLE),
+the AirGradient cloud, firmware updates (OTA) and a clock for the plots. There
+is no LED bar yet.
 
-## Firmware updates
+## Network
 
-[`main/ota.cpp`](main/ota.cpp) joins WiFi through `airgradient-wifi` (saved
-networks; when the list is empty, the station config already in NVS is
-imported once), then checks `hw.airgradient.com` once an hour through
-`airgradient-ota` and restarts into a new image. App rollback is on: a new
-image marks itself valid once WiFi works, otherwise the bootloader returns to
-the previous one. `airgradient-ota` requires `airgradient-ble`, so NimBLE is
-enabled; no code uses BLE yet, so none of it is linked. The URL is `http://`
-for now.
+[`main/network.cpp`](main/network.cpp) runs one task:
+
+- **WiFi:** joins the saved networks through `airgradient-wifi`
+  (`WifiStationService`; when the list is empty, the station config already in
+  NVS is imported once) and tries again every 30 s while disconnected.
+- **Cloud:** every 60 s fetches the device config and uploads the latest
+  readings to `hw.airgradient.com` through `airgradient-client`. The config is
+  logged, not applied yet. Settings > Cloud turns this off.
+- **Firmware updates:** while the cloud is on, checks once an hour through
+  `airgradient-ota` ([`main/ota.cpp`](main/ota.cpp)) and restarts into a new
+  image. App rollback is on: a new image marks itself valid once WiFi works,
+  otherwise the bootloader returns to the previous one. The URL is `http://`
+  for now.
+- **Offline mode:** Settings > WiFi Off saves the choice and restarts; the
+  task then marks the image valid and ends, so WiFi and the cloud stay off.
+- **While WiFi setup is open** the hotspot and BLE hold most of the heap, so
+  the scheduled fetch, upload and update check wait until it closes. Only the
+  check right after a network is joined runs, to send the app its status.
+- **State:** No WiFi, Server lost (last fetch or upload failed) and Not
+  registered (HTTP 400) show at the right of the Home top row.
 
 ## Hardware
 
@@ -62,7 +74,7 @@ Pins are in [`main/board_config.h`](main/board_config.h).
     ([`main/trend.h`](main/trend.h)). A restart clears them.
   - **System:** S/N (WiFi MAC), model, firmware version, uptime, last reset
     reason, sensors (`All OK`, or `Check` and each sensor missing or not
-    reading) and the network connection (none in this build).
+    reading) and the network connection (SSID, or Offline mode).
 - **Fonts:** as on GO, Helvetica for text and Logisoso for metric names and
   figures.
 - **Levels:** ranges and names follow the AirGradient LED bar documentation:
@@ -76,18 +88,20 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Plot span
   (1 h / 24 h / 7 d), Theme (Light / Dark), Layout (Full / Minimal; Minimal
   drops the Settings title, shows only the item name in the side slots and
-  the pad legend as symbols), WiFi setup (opens the setup hotspot).
+  the pad legend as symbols), WiFi (On / Off: offline mode, restarts), Cloud
+  (On / Off), WiFi setup. Values are saved in NVS namespace `ui`.
 - **WiFi setup:** middle on WiFi setup opens an open hotspot
   `airgradient-<serial>` with the captive portal from
-  `airgradient-provisioning` (WiFi only; a stub stands in for the BLE server,
-  so no BLE stack is linked). The page shows the steps (join the hotspot, open
-  192.168.4.1, pick the network), then Joining, Connected or Closed. The
-  network is saved and joined; any pad closes the hotspot, and it closes by
-  itself after 5 minutes. Values are saved in NVS
-  namespace `ui`.
+  `airgradient-provisioning`, and BLE for the AirGradient app at the same
+  time; the first client picks one and the other closes. The page shows the
+  steps (join the hotspot, open 192.168.4.1, pick the network, or use the
+  app), then Joining, Connected or Closed. The network is saved and joined,
+  and the client's "disable cloud" choice sets Cloud; any pad closes the
+  setup, and it closes by itself after 5 minutes. With WiFi off the page says
+  so and nothing opens.
 
-Screen changes, scrolling and value changes use a partial refresh (no flash),
-and a theme change a full one. The driver promotes the 21st
+Screen and view changes use a fast refresh, scrolling and value changes a
+partial refresh, and a theme change a full one. The driver promotes the 21st
 consecutive fast or partial refresh to a full one, to clear ghosting.
 
 Screen logic is in [`main/ui_model.cpp`](main/ui_model.cpp), host-tested in

@@ -55,6 +55,7 @@ QueueHandle_t s_pads = nullptr;
 ui_model::State s_state;
 uint32_t s_shown_seq = 0;
 PortalState s_portal_shown = PortalState::Off;
+const char *s_problem_shown = nullptr; // network problem in the Home header
 int64_t s_last_data_us = 0;
 char s_serial[13] = "";
 
@@ -110,12 +111,17 @@ void view_marks(int top) {
   }
 }
 
-// Top row of every Home view: the view marks over a full-width rule.
 constexpr int kHomeTop = 15; // first row below the rule
 
+// Top row of a Home view: the view marks, a network problem ("No WiFi", ...)
+// at the right, and a full-width rule.
 void home_header() {
   view_marks(2);
   box(0, kHomeTop - 2, W, 2);
+  if (s_problem_shown != nullptr) {
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+    text_right(W - M, 10, s_problem_shown);
+  }
 }
 
 // Header behind a label. Light theme: a filled bar with the text in paper
@@ -690,7 +696,9 @@ void draw_system(const Readings &r) {
       {"Uptime", uptime},
       {"Last reset", reset_reason_name()},
       {"Sensors", sensors},
-      {net_label, net.connected ? net.name : "Not connected"},
+      {net_label, net.connected                       ? net.name
+                  : net.state == NetState::Offline ? "Offline mode"
+                                                   : "Not connected"},
   };
   constexpr int kFirstBase = kHomeTop + 12;
   constexpr int kRowH = 15;
@@ -864,10 +872,16 @@ void draw_wifi_setup() {
     for (int i = 0; i < 3; ++i) {
       const int base = 42 + i * 18;
       u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+      const int label_w = text_w(steps[i][0]);
       text(M, base, steps[i][0]);
-      u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+      u8g2_SetFont(g(), u8g2_font_helvB10_tf);
+      if (text_w(steps[i][1]) > W - 2 * M - label_w - 8) {
+        u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+      }
       text_right(W - M, base, steps[i][1]);
     }
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+    text(M, 98, "Or set up WiFi in the AirGradient app");
     foot = "Any pad: close";
   } else {
     char ssid[33] = "";
@@ -882,6 +896,9 @@ void draw_wifi_setup() {
     } else if (st == PortalState::Closed) {
       line1 = "Hotspot closed";
       line2 = "Open it again from Settings";
+    } else if (s_state.settings.offline) {
+      line1 = "WiFi is off";
+      line2 = "Turn WiFi on in Settings";
     }
     u8g2_SetFont(g(), u8g2_font_helvB14_tf);
     text_centre(W / 2, 62, line1);
@@ -905,6 +922,7 @@ void render(Redraw redraw) {
     const Readings r = readings_get();
     s_shown_seq = r.seq;
     s_last_data_us = esp_timer_get_time();
+    s_problem_shown = network_problem(network_status().state);
     draw_home(r);
   } else if (s_state.screen == ui_model::Screen::WifiSetup) {
     draw_wifi_setup();
@@ -929,16 +947,32 @@ ui_model::Input to_input(Pad pad) {
   }
 }
 
+// Offline mode starts or stops WiFi only at start-up: say so and restart.
+void show_restart() {
+  u8g2_ClearBuffer(g());
+  u8g2_SetDrawColor(g(), 1);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  text_centre(W / 2, 62, "Restarting...");
+  u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+  text_centre(W / 2, 82, s_state.settings.offline ? "WiFi off" : "WiFi on");
+  epaper::show(epaper::Refresh::Fast, s_state.settings.dark);
+  ESP_LOGI(TAG, "offline mode %s, restarting", s_state.settings.offline ? "on" : "off");
+  esp_restart();
+}
+
 // Applies one press plus any that queued up meanwhile, so quick presses
 // during a refresh end in one repaint.
 Redraw apply_presses(Pad first) {
   Redraw redraw = Redraw::None;
   bool changed = false;
+  bool restart = false;
+  const bool cloud_before = s_state.settings.cloud;
   Pad pad = first;
   do {
     const ui_model::Result r = ui_model::handle(s_state, to_input(pad));
     redraw = stronger(redraw, r.redraw);
     changed = changed || r.settings_changed;
+    restart = restart || r.restart;
     if (r.open_portal) {
       wifi_portal_open();
     }
@@ -949,6 +983,12 @@ Redraw apply_presses(Pad first) {
   if (changed) {
     frontlight_set(s_state.settings.frontlight);
     settings_save(s_state.settings);
+  }
+  if (s_state.settings.cloud != cloud_before) {
+    network_set_cloud(s_state.settings.cloud);
+  }
+  if (restart) {
+    show_restart();
   }
   return redraw;
 }
@@ -1005,6 +1045,11 @@ void ui_task(void *) {
   while (true) {
     update_trends();
     wifi_portal_poll();
+    bool cloud = false;
+    if (network_take_cloud_change(cloud) && cloud != s_state.settings.cloud) {
+      s_state.settings.cloud = cloud;
+      settings_save(s_state.settings);
+    }
     Pad pad;
     if (s_pads != nullptr && xQueueReceive(s_pads, &pad, pdMS_TO_TICKS(kIdleWaitMs)) == pdTRUE) {
       const Redraw redraw = apply_presses(pad);
@@ -1016,7 +1061,10 @@ void ui_task(void *) {
     if (s_pads == nullptr) {
       vTaskDelay(pdMS_TO_TICKS(kIdleWaitMs));
     }
-    if (data_due() ||
+    const bool problem_changed =
+        s_state.screen == ui_model::Screen::Home &&
+        network_problem(network_status().state) != s_problem_shown;
+    if (data_due() || problem_changed ||
         (s_state.screen == ui_model::Screen::WifiSetup && wifi_portal_state() != s_portal_shown)) {
       render(Redraw::Partial);
     }

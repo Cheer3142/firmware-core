@@ -23,6 +23,8 @@ constexpr const char *kKeyRefresh = "refresh";
 constexpr const char *kKeyDark = "dark";
 constexpr const char *kKeySpan = "span";
 constexpr const char *kKeyMinimal = "minimal";
+constexpr const char *kKeyOffline = "offline";
+constexpr const char *kKeyCloud = "cloud";
 
 uint8_t get_u8(nvs_handle_t h, const char *key, uint8_t fallback, uint8_t limit) {
   uint8_t v = fallback;
@@ -46,6 +48,8 @@ Settings settings_load() {
   s.dark = get_u8(h, kKeyDark, 0, 2) != 0;
   s.span_idx = get_u8(h, kKeySpan, s.span_idx, kSpanCount);
   s.minimal = get_u8(h, kKeyMinimal, 0, 2) != 0;
+  s.offline = get_u8(h, kKeyOffline, 0, 2) != 0;
+  s.cloud = get_u8(h, kKeyCloud, 1, 2) != 0;
   nvs_close(h);
   return s;
 }
@@ -62,6 +66,8 @@ void settings_save(const Settings &s) {
   nvs_set_u8(h, kKeyDark, s.dark ? 1 : 0);
   nvs_set_u8(h, kKeySpan, s.span_idx);
   nvs_set_u8(h, kKeyMinimal, s.minimal ? 1 : 0);
+  nvs_set_u8(h, kKeyOffline, s.offline ? 1 : 0);
+  nvs_set_u8(h, kKeyCloud, s.cloud ? 1 : 0);
   if (nvs_commit(h) != ESP_OK) {
     ESP_LOGW(TAG, "NVS commit failed");
   }

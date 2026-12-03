@@ -2513,6 +2513,12 @@ CONFIG_VFS_INITIALIZE_DEV_NULL=y
 # end of Virtual file system
 
 #
+# AirGradient Client
+#
+# CONFIG_AG_CLIENT_CELLULAR_SUPPORT is not set
+# end of AirGradient Client
+
+#
 # AirGradient Common
 #
 CONFIG_AG_DEVICE_MODEL_ONE_OPEN_AIR=y

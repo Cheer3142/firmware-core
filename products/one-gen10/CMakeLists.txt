@@ -9,6 +9,7 @@ set(EXTRA_COMPONENT_DIRS
 set(COMPONENTS
     main
     airgradient-ble
+    airgradient-client
     airgradient-common
     airgradient-config
     airgradient-gpio

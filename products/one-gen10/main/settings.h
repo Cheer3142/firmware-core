@@ -18,6 +18,8 @@ struct Settings {
   bool dark = false;       // white ink on black
   uint8_t span_idx = 1;    // plot span, index into kSpanSeconds
   bool minimal = false;    // Minimal layout: less text, other summary design
+  bool offline = false;    // offline mode: WiFi and the cloud stay off
+  bool cloud = true;       // upload to and config from the AirGradient server
 };
 
 inline constexpr uint8_t kRefreshCount = 4;

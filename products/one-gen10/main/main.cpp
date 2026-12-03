@@ -13,8 +13,9 @@
 #include "board_config.h"
 #include "ext_watchdog.h"
 #include "frontlight.h"
-#include "ota.h"
+#include "network.h"
 #include "sensors.h"
+#include "settings.h"
 #include "touch.h"
 #include "ui.h"
 
@@ -55,5 +56,6 @@ extern "C" void app_main() {
     sensors_start(bus);
   }
   ui_start(pads);
-  ota_start();
+  const Settings settings = settings_load();
+  network_start(settings.offline, settings.cloud);
 }

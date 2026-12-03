@@ -55,6 +55,12 @@ Redraw change(Item item, Settings &s) {
     return Redraw::Full; // every pixel flips; a partial refresh would ghost
   case Item::Layout:
     s.minimal = !s.minimal;
+    return Redraw::Fast; // the legend changes shape
+  case Item::Wifi:
+    s.offline = !s.offline;
+    return Redraw::Partial;
+  case Item::Cloud:
+    s.cloud = !s.cloud;
     return Redraw::Partial;
   default:
     return Redraw::None;
@@ -82,7 +88,7 @@ Result handle(State &state, Input input) {
     } else {
       state.view = wrap_view(state.view, input == Input::Right ? 1 : -1);
     }
-    r.redraw = Redraw::Partial;
+    r.redraw = Redraw::Fast;
     return r;
   }
   if (state.screen == Screen::Settings && (input == Input::Left || input == Input::Right)) {
@@ -93,23 +99,24 @@ Result handle(State &state, Input input) {
   if (state.screen == Screen::WifiSetup) { // any pad closes the hotspot
     state.screen = Screen::Settings;
     r.close_portal = true;
-    r.redraw = Redraw::Partial;
+    r.redraw = Redraw::Fast;
     return r;
   }
   const Item item = static_cast<Item>(state.item);
   if (item == Item::WifiSetup) {
     state.screen = Screen::WifiSetup;
-    r.open_portal = true;
-    r.redraw = Redraw::Partial;
+    r.open_portal = !state.settings.offline;
+    r.redraw = Redraw::Fast;
     return r;
   }
   if (item == Item::Exit) {
     state.screen = Screen::Home;
-    r.redraw = Redraw::Partial;
+    r.redraw = Redraw::Fast;
     return r;
   }
   r.redraw = change(item, state.settings);
   r.settings_changed = r.redraw != Redraw::None;
+  r.restart = item == Item::Wifi;
   return r;
 }
 
@@ -129,6 +136,10 @@ const char *item_name(Item item) {
     return "Theme";
   case Item::Layout:
     return "Layout";
+  case Item::Wifi:
+    return "WiFi";
+  case Item::Cloud:
+    return "Cloud";
   case Item::WifiSetup:
     return "WiFi setup";
   default:
@@ -155,6 +166,10 @@ const char *item_value(Item item, const Settings &s) {
     return s.dark ? "Dark" : "Light";
   case Item::Layout:
     return s.minimal ? "Minimal" : "Full";
+  case Item::Wifi:
+    return s.offline ? "Off" : "On";
+  case Item::Cloud:
+    return s.cloud ? "On" : "Off";
   case Item::WifiSetup:
     return "Open";
   default:

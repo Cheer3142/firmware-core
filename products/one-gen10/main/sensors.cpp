@@ -43,6 +43,8 @@ GasIndexAlgorithmParams s_voc_params;
 GasIndexAlgorithmParams s_nox_params;
 int s_voc_index = 0;
 int s_nox_index = 0;
+int s_voc_raw = MeasuresInvalid::TVOC; // last raw SGP41 values
+int s_nox_raw = MeasuresInvalid::NOX;
 
 bool present(uint8_t addr) { return i2c_device_present(s_bus, addr, board::kI2cProbeTimeoutMs); }
 
@@ -138,6 +140,8 @@ void sample_sgp41() {
   // The algorithm reports 0 until its start-up phase is over.
   s_voc_index = static_cast<int>(voc);
   s_nox_index = static_cast<int>(nox);
+  s_voc_raw = raw.tvoc_raw;
+  s_nox_raw = raw.nox_raw;
 }
 
 void publish() {
@@ -168,6 +172,31 @@ void publish() {
   r.hpa_ok = s_spl != nullptr && s_spl->read(p) && p.is_pressure_valid();
   r.hpa = p.pressure;
   readings_set(r);
+
+  Measures m;
+  if (r.co2_ok) {
+    m.co2 = co2;
+  }
+  if (r.pm_ok) {
+    m.pm_a = pm;
+  }
+  if (r.th_ok) {
+    m.temp_hum_a = th;
+  }
+  if (r.voc_ok) {
+    m.tvoc_nox.tvoc_index = s_voc_index;
+  }
+  if (r.nox_ok) {
+    m.tvoc_nox.nox_index = s_nox_index;
+  }
+  if (r.gas_present) {
+    m.tvoc_nox.tvoc_raw = s_voc_raw;
+    m.tvoc_nox.nox_raw = s_nox_raw;
+  }
+  if (r.hpa_ok) {
+    m.pressure.pressure = p.pressure;
+  }
+  measures_set(m);
   ESP_LOGI(TAG, "co2=%d/%d pm25=%.1f/%d t=%.1f rh=%.0f/%d voc=%d nox=%d hpa=%.0f/%d", r.co2,
            r.co2_ok, static_cast<double>(r.pm25), r.pm_ok, static_cast<double>(r.temp_c),
            static_cast<double>(r.rh), r.th_ok, r.voc, r.nox, static_cast<double>(r.hpa), r.hpa_ok);

@@ -10,6 +10,8 @@
 
 #include <cstdint>
 
+#include "measures_types.h"
+
 // Latest values from the sensor task. A field is used only when its *_ok flag
 // is set; *_present says whether the sensor was found at start-up.
 struct Readings {
@@ -36,5 +38,10 @@ struct Readings {
 
 void readings_set(const Readings &r);
 Readings readings_get();
+
+// Latest values in the AirGradient server format; a field the sensors did not
+// read keeps its invalid value and is left out of the upload.
+void measures_set(const Measures &m);
+Measures measures_get();
 
 #endif // ONE_GEN10_READINGS_H

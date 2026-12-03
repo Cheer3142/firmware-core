@@ -27,7 +27,7 @@ State in_settings(Item item) {
 
 TEST_CASE("Home: left and right step through the views and wrap around") {
   State s;
-  REQUIRE(handle(s, Input::Right).redraw == Redraw::Partial);
+  REQUIRE(handle(s, Input::Right).redraw == Redraw::Fast);
   REQUIRE(s.view == View::Co2);
   handle(s, Input::Right);
   REQUIRE(s.view == View::Pm25);
@@ -53,7 +53,7 @@ TEST_CASE("Home: middle opens Settings at Exit; Exit returns to the same view") 
   s.view = View::Pm25;
   s.item = 3;
   const Result r = handle(s, Input::Middle);
-  REQUIRE(r.redraw == Redraw::Partial);
+  REQUIRE(r.redraw == Redraw::Fast);
   REQUIRE(s.screen == Screen::Settings);
   REQUIRE(s.item == static_cast<int>(Item::Exit));
 
@@ -80,7 +80,7 @@ TEST_CASE("Middle on Exit returns Home without changing settings") {
   State s = in_settings(Item::Exit);
   const Result r = handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::Home);
-  REQUIRE(r.redraw == Redraw::Partial);
+  REQUIRE(r.redraw == Redraw::Fast);
   REQUIRE_FALSE(r.settings_changed);
 }
 
@@ -211,7 +211,7 @@ TEST_CASE("Layout toggles Full and Minimal and repaints the whole screen") {
   REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Full") == 0);
   Result r = handle(s, Input::Middle);
   REQUIRE(r.settings_changed);
-  REQUIRE(r.redraw == Redraw::Partial);
+  REQUIRE(r.redraw == Redraw::Fast);
   REQUIRE(s.settings.minimal);
   REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Minimal") == 0);
   r = handle(s, Input::Middle);
@@ -285,7 +285,7 @@ TEST_CASE("WiFi setup opens the portal page; any pad closes it back to Settings"
   REQUIRE(r.open_portal);
   REQUIRE_FALSE(r.close_portal);
   REQUIRE_FALSE(r.settings_changed);
-  REQUIRE(r.redraw == Redraw::Partial);
+  REQUIRE(r.redraw == Redraw::Fast);
 
   for (Input in : {Input::Left, Input::Middle, Input::Right}) {
     s.screen = Screen::WifiSetup;
@@ -293,6 +293,33 @@ TEST_CASE("WiFi setup opens the portal page; any pad closes it back to Settings"
     REQUIRE(s.screen == Screen::Settings);
     REQUIRE(s.item == static_cast<int>(Item::WifiSetup));
     REQUIRE(r.close_portal);
-    REQUIRE(r.redraw == Redraw::Partial);
+    REQUIRE(r.redraw == Redraw::Fast);
   }
+}
+
+TEST_CASE("WiFi off is offline mode and asks for a restart") {
+  State s = in_settings(Item::Wifi);
+  REQUIRE(std::strcmp(item_name(Item::Wifi), "WiFi") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "On") == 0);
+  Result r = handle(s, Input::Middle);
+  REQUIRE(s.settings.offline);
+  REQUIRE(r.settings_changed);
+  REQUIRE(r.restart);
+  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Off") == 0);
+
+  s.item = static_cast<int>(Item::WifiSetup);
+  r = handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::WifiSetup);
+  REQUIRE_FALSE(r.open_portal);
+}
+
+TEST_CASE("Cloud toggles without a restart and starts on") {
+  State s = in_settings(Item::Cloud);
+  REQUIRE(std::strcmp(item_name(Item::Cloud), "Cloud") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "On") == 0);
+  const Result r = handle(s, Input::Middle);
+  REQUIRE_FALSE(s.settings.cloud);
+  REQUIRE(r.settings_changed);
+  REQUIRE_FALSE(r.restart);
+  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "Off") == 0);
 }

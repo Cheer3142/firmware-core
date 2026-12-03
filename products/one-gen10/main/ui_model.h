@@ -29,6 +29,8 @@ enum class Item : uint8_t {
   PlotSpan,
   Theme,
   Layout,
+  Wifi,  // offline mode: WiFi Off
+  Cloud, // AirGradient server connection
   WifiSetup,
   Count
 };
@@ -63,13 +65,15 @@ struct Result {
   bool settings_changed = false;
   bool open_portal = false;  // start the WiFi setup hotspot
   bool close_portal = false; // stop it
+  bool restart = false;      // offline mode changed: save and restart
 };
 
 // Home: left / right step through the views and wrap around; middle opens
 // Settings. Settings: left / right scroll the carousel and wrap around; middle
 // changes the centre item's value, returns to the Home view on Exit, or opens
-// the WiFi setup page (and its hotspot) on WiFi setup. On that page any pad
-// closes the hotspot and returns to Settings.
+// the WiFi setup page (and its hotspot, unless WiFi is off) on WiFi setup. On
+// that page any pad closes the hotspot and returns to Settings. Turning WiFi
+// on or off asks for a restart.
 Result handle(State &state, Input input);
 
 // Item index offset steps from `item`, wrapped into the carousel.

@@ -12,6 +12,7 @@
 namespace {
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 Readings s_readings;
+Measures s_measures;
 } // namespace
 
 void readings_set(const Readings &r) {
@@ -27,4 +28,17 @@ Readings readings_get() {
   const Readings r = s_readings;
   taskEXIT_CRITICAL(&s_lock);
   return r;
+}
+
+void measures_set(const Measures &m) {
+  taskENTER_CRITICAL(&s_lock);
+  s_measures = m;
+  taskEXIT_CRITICAL(&s_lock);
+}
+
+Measures measures_get() {
+  taskENTER_CRITICAL(&s_lock);
+  const Measures m = s_measures;
+  taskEXIT_CRITICAL(&s_lock);
+  return m;
 }

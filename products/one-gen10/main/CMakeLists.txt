@@ -21,6 +21,7 @@ idf_component_register(
              airgradient-config
              airgradient-gpio
              airgradient-ble
+             airgradient-client
              airgradient-http-server
              airgradient-ota
              airgradient-provisioning

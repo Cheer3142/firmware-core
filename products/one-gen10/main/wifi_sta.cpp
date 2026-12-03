@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
@@ -20,12 +21,15 @@
 
 #include "drivers/esp_wifi_hal.h"
 #include "drivers/idf_http_server.h"
-#include "hal/ble_server.h"
+#include "drivers/nimble_ble_server.h"
 #include "nvs_config_store.h"
 #include "services/provisioning_manager.h"
 #include "services/wifi_manager.h"
+#include "services/wifi_station_service.h"
 #include "types/provisioning_types.h"
 #include "types/wifi_types.h"
+
+#include "esp_app_desc.h"
 
 #include "board_config.h"
 
@@ -39,50 +43,27 @@ EventGroupHandle_t s_events = nullptr;
 EspWifiHal *s_hal = nullptr;
 NvsConfigStore *s_creds = nullptr;
 WifiManager *s_wifi = nullptr;
-
-// BLE server for a WiFi-only provisioning session: the manager borrows one but
-// never calls it, so every call reports failure and no BLE stack is linked.
-class NoBleServer : public AgBleServer {
-public:
-  bool init(const char *) override { return false; }
-  void deinit() override {}
-  bool set_security(AgBleIoCapability, uint8_t) override { return false; }
-  bool delete_all_bonds() override { return false; }
-  AgBleGattService *add_service(const char *) override { return nullptr; }
-  bool set_advertising_name(const char *) override { return false; }
-  bool add_advertised_service_uuid(const char *) override { return false; }
-  bool set_manufacturer_data(const uint8_t *, size_t) override { return false; }
-  bool set_advertising_interval(uint32_t) override { return false; }
-  bool start_advertising() override { return false; }
-  bool stop_advertising() override { return false; }
-  void set_connect_callback(AgBleConnectCallback) override {}
-  void set_disconnect_callback(AgBleDisconnectCallback) override {}
-  void set_passkey_display_callback(AgBlePasskeyDisplayCallback) override {}
-  void set_auth_complete_callback(AgBleAuthCompleteCallback) override {}
-};
+WifiStationService *s_station = nullptr;
 
 ProvisioningManager *s_portal = nullptr;
 IdfHttpServer *s_http = nullptr;
-NoBleServer s_no_ble;
+NimbleBleServer *s_ble = nullptr;
+std::atomic<bool> s_joined{false};        // joined from the hotspot or BLE, not yet taken
+std::atomic<bool> s_join_disable_cloud{false};
 std::atomic<PortalState> s_portal_state{PortalState::Off};
 std::atomic<bool> s_portal_active{false}; // started and not yet stopped
 std::atomic<int64_t> s_join_started_us{0};  // when the current join began
 std::atomic<bool> s_portal_closed{false};    // hotspot just closed, station not checked yet
 char s_portal_name[32] = "";
 
-bool portal_running() {
-  const PortalState st = s_portal_state.load();
-  return st == PortalState::Open || st == PortalState::Connecting || st == PortalState::Failed;
-}
+uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
-// The station's got-IP / disconnected callbacks. Provisioning replaces them
-// while the hotspot is open, so they are installed again after it closes.
-void install_station_callbacks() {
-  s_wifi->set_on_got_ip([](uint32_t) { xEventGroupSetBits(s_events, kGotIpBit); });
-  s_wifi->set_on_disconnected([](WifiDisconnectReason reason) {
-    ESP_LOGW(TAG, "disconnected reason=%d", static_cast<int>(reason));
-    xEventGroupClearBits(s_events, kGotIpBit);
-  });
+// Associated with an IP, from the driver and WifiManager, not from callbacks:
+// WiFi setup replaces the station callbacks while it is open.
+bool station_up() {
+  wifi_ap_record_t ap = {};
+  return esp_wifi_sta_get_ap_info(&ap) == ESP_OK &&
+         s_wifi->status_snapshot().sta_state == WifiStaState::GotIp;
 }
 
 void on_portal_event(const ProvisioningEventInfo &info) {
@@ -92,6 +73,7 @@ void on_portal_event(const ProvisioningEventInfo &info) {
     break;
   case ProvisioningEvent::Connecting:
     s_join_started_us = esp_timer_get_time();
+    s_join_disable_cloud = info.data.disable_cloud;
     s_portal_state = PortalState::Connecting;
     break;
   case ProvisioningEvent::ConnectFailed:
@@ -99,6 +81,7 @@ void on_portal_event(const ProvisioningEventInfo &info) {
     break;
   case ProvisioningEvent::Connected:
     s_portal_state = PortalState::Connected;
+    s_joined = true;
     xEventGroupSetBits(s_events, kGotIpBit);
     break;
   case ProvisioningEvent::Stopped:
@@ -107,7 +90,7 @@ void on_portal_event(const ProvisioningEventInfo &info) {
     if (s_portal_state.load() != PortalState::Connected) {
       s_portal_state = PortalState::Closed;
     }
-    install_station_callbacks();
+    s_station->release(now_ms(), station_up());
     break;
   }
   ESP_LOGI(TAG, "hotspot state=%d", static_cast<int>(s_portal_state.load()));
@@ -152,17 +135,22 @@ esp_err_t wifi_sta_connect_stored(uint32_t timeout_ms) {
   s_hal = new EspWifiHal();
   s_creds = new NvsConfigStore(WIFI_CREDS_NVS_NAMESPACE);
   s_wifi = new WifiManager(*s_hal, *s_creds);
+  s_station = new WifiStationService(*s_wifi, WifiStationService::Config{board::kWifiReconnectMs});
+  s_station->set_on_change([](bool connected) {
+    if (connected) {
+      xEventGroupSetBits(s_events, kGotIpBit);
+    } else {
+      xEventGroupClearBits(s_events, kGotIpBit);
+    }
+  });
 
   if (s_hal->init() != WifiStatus::Ok) {
     ESP_LOGE(TAG, "EspWifiHal init failed");
     return ESP_FAIL;
   }
   import_station_config();
-  install_station_callbacks();
 
-  s_wifi->set_mode(WifiMode::Sta);
-  WifiStaConfig sta{}; // empty ssid: auto-connect from the saved networks
-  const WifiStatus st = s_wifi->connect(sta);
+  const WifiStatus st = s_station->start(now_ms());
   if (st == WifiStatus::NotFound) {
     return ESP_ERR_NOT_FOUND;
   }
@@ -177,12 +165,17 @@ bool wifi_sta_connected() {
   return s_events != nullptr && (xEventGroupGetBits(s_events) & kGotIpBit) != 0;
 }
 
-esp_err_t wifi_sta_reconnect() {
-  if (s_wifi == nullptr || portal_running()) {
-    return ESP_ERR_INVALID_STATE;
+void wifi_sta_tick() {
+  if (s_station != nullptr) {
+    s_station->tick(now_ms());
   }
-  WifiStaConfig sta{};
-  return s_wifi->connect(sta) == WifiStatus::Ok ? ESP_OK : ESP_FAIL;
+}
+
+int wifi_sta_rssi() {
+  if (s_station == nullptr || !wifi_sta_connected()) {
+    return 0;
+  }
+  return s_station->snapshot().rssi;
 }
 
 bool wifi_sta_wait_ip(uint32_t timeout_ms) {
@@ -195,12 +188,14 @@ bool wifi_sta_wait_ip(uint32_t timeout_ms) {
 }
 
 bool wifi_sta_ssid(char *out, size_t len) {
-  wifi_ap_record_t ap = {};
-  if (out == nullptr || len == 0 || !wifi_sta_connected() ||
-      esp_wifi_sta_get_ap_info(&ap) != ESP_OK) {
+  if (out == nullptr || len == 0 || s_station == nullptr || !wifi_sta_connected()) {
     return false;
   }
-  snprintf(out, len, "%s", reinterpret_cast<const char *>(ap.ssid));
+  const WifiStatusSnapshot snap = s_station->snapshot();
+  if (snap.ssid[0] == '\0') {
+    return false;
+  }
+  snprintf(out, len, "%s", snap.ssid);
   return true;
 }
 
@@ -211,6 +206,7 @@ bool wifi_portal_open() {
   if (s_portal == nullptr) {
     s_portal = new ProvisioningManager();
     s_http = new IdfHttpServer();
+    s_ble = new NimbleBleServer();
     s_portal->set_on_event(on_portal_event);
     uint8_t mac[6] = {};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -218,10 +214,16 @@ bool wifi_portal_open() {
              mac[1], mac[2], mac[3], mac[4], mac[5]);
   }
   ProvisioningConfig cfg = {};
-  cfg.transport = ProvisioningTransport::WifiOnly;
+  // Hotspot and BLE together: the first client picks one and the other is
+  // closed.
+  cfg.transport = ProvisioningTransport::Both;
   snprintf(cfg.ap.ssid, sizeof(cfg.ap.ssid), "%s", s_portal_name);
   cfg.overall_timeout_ms = board::kPortalTimeoutMs;
   cfg.hostname = s_portal_name;
+  cfg.ble.device_name = "AirGradient";
+  cfg.ble.model_name = board::kModel;
+  cfg.ble.serial_number = s_portal_name + std::strlen("airgradient-");
+  cfg.ble.firmware_version = esp_app_get_description()->version;
   // The hotspot shares the radio channel with the station, so it opens on
   // the channel of the network the station is on and the station stays
   // connected; with no connection it uses channel 1.
@@ -232,12 +234,17 @@ bool wifi_portal_open() {
   ESP_LOGI(TAG, "hotspot on channel %u", static_cast<unsigned>(cfg.ap.channel));
   s_portal_state = PortalState::Open;
   s_portal_active = true;
-  if (!s_portal->start(*s_wifi, s_no_ble, *s_http, cfg)) {
+  s_station->hold(); // WiFi setup owns the radio until it stops
+  if (!s_portal->start(*s_wifi, *s_ble, *s_http, cfg)) {
     ESP_LOGE(TAG, "hotspot did not start");
     s_portal_active = false;
     s_portal_state = PortalState::Off;
+    s_station->release(now_ms(), station_up());
     return false;
   }
+  ESP_LOGI(TAG, "WiFi setup open: free heap %u B, largest block %u B",
+           static_cast<unsigned>(esp_get_free_heap_size()),
+           static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
   return true;
 }
 
@@ -255,13 +262,9 @@ void wifi_portal_poll() {
   // Closing the hotspot switches the radio back to station only, which can
   // drop the station while no callback of ours is installed. Check the real
   // association once and reconnect if it is gone.
-  if (s_portal_closed.exchange(false)) {
-    wifi_ap_record_t ap = {};
-    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) {
-      xEventGroupClearBits(s_events, kGotIpBit);
-      ESP_LOGI(TAG, "station not associated after the hotspot closed, reconnecting");
-      wifi_sta_reconnect();
-    }
+  if (s_portal_closed.exchange(false) && !station_up()) {
+    ESP_LOGI(TAG, "station not associated after the hotspot closed, reconnecting");
+    s_station->release(now_ms(), false);
   }
   if (s_portal == nullptr || s_portal_state.load() != PortalState::Connecting) {
     return;
@@ -278,3 +281,20 @@ void wifi_portal_poll() {
 PortalState wifi_portal_state() { return s_portal_state.load(); }
 
 const char *wifi_portal_name() { return s_portal_name; }
+
+bool wifi_portal_take_joined(bool &disable_cloud) {
+  if (!s_joined.exchange(false)) {
+    return false;
+  }
+  disable_cloud = s_join_disable_cloud.load();
+  return true;
+}
+
+void wifi_portal_send_ble_status(uint8_t code) {
+  if (s_portal == nullptr || !s_portal_active.load()) {
+    return;
+  }
+  s_portal->send_ble_status(code);
+}
+
+bool wifi_portal_is_open() { return s_portal_active.load(); }
