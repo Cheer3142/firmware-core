@@ -12,11 +12,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
-enum class Pad : uint8_t { Left, Middle, Right };
+// Hold: the middle pad kept touched for board::kPadHoldMs.
+enum class Pad : uint8_t { Left, Middle, Right, Hold };
 
 // Polls the CAP1133 / CAP1203 touch controller every board::kTouchPollMs and
-// posts one Pad to the returned queue each time a pad goes from released to
-// touched. Returns nullptr if no controller answers.
+// posts to the returned queue: left or right when touched, middle when a
+// touch shorter than board::kPadHoldMs ends, Pad::Hold once when a middle
+// touch reaches it. Returns nullptr if no controller answers.
 QueueHandle_t touch_start(i2c_master_bus_handle_t bus);
 
 #endif // ONE_GEN10_TOUCH_H

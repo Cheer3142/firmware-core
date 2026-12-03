@@ -17,8 +17,9 @@
 // Screen state and pad handling, free of hardware so it can be host-tested.
 namespace ui_model {
 
-enum class Screen : uint8_t { Home, Settings, WifiSetup };
-enum class Input : uint8_t { Left, Middle, Right };
+enum class Screen : uint8_t { Home, Settings, SetupChoice, WifiSetup, Confirm };
+// Hold: the middle pad kept touched for board::kPadHoldMs.
+enum class Input : uint8_t { Left, Middle, Right, Hold };
 
 // Settings carousel items, in scroll order.
 enum class Item : uint8_t {
@@ -29,7 +30,7 @@ enum class Item : uint8_t {
   PlotSpan,
   Theme,
   Layout,
-  Wifi,  // offline mode: WiFi Off
+  Wifi,  // offline mode (WiFi and cloud off), shown as Offline
   Cloud, // AirGradient server connection
   WifiSetup,
   Count
@@ -57,7 +58,10 @@ struct State {
   Screen screen = Screen::Home;
   View view = View::Summary; // Home view, kept while Settings is open
   int item = 0;              // centre slot of the carousel
-  bool setup_hotspot = false; // WiFi setup over the hotspot, else over BLE (app)
+  bool setup_hotspot = false; // WiFi setup over the hotspot, else over BLE (app);
+                              // also the choice on the SetupChoice page
+  Item confirm_item = Item::Exit; // the change the Confirm page asks about
+  bool confirm_yes = false;        // Yes highlighted, else No
   Settings settings;
 };
 
@@ -73,11 +77,24 @@ struct Result {
 // Home: left / right step through the views and wrap around; middle opens
 // Settings. Settings: left / right scroll the carousel and wrap around; middle
 // changes the centre item's value, returns to the Home view on Exit, or opens
-// the WiFi setup page on WiFi setup (setup over BLE for the app first, nothing
-// opens while WiFi is off). On that page left / right switch between the app
-// and the hotspot, middle closes setup and returns to Settings. Turning WiFi
-// on or off asks for a restart.
+// a page to choose App or Hotspot on WiFi setup: left picks App (the
+// default), right Hotspot, middle opens the WiFi setup page that way (nothing
+// opens in offline mode). On that page left / right switch between the app
+// and the hotspot, middle closes setup and returns to Settings. Changing
+// offline mode asks for a restart. WiFi, Cloud and Layout ask first on a Confirm
+// page: left picks No (the default), right picks Yes, middle applies the
+// choice and returns to Settings. Hold on any other page goes back to the Home
+// view (closing WiFi setup, dropping an open Confirm).
 Result handle(State &state, Input input);
+
+// True for the items that change only after a Confirm page.
+bool needs_confirm(Item item);
+
+// Question and detail line of the Confirm page for `item` with the current
+// settings, e.g. "Enable offline mode?" / "WiFi and cloud off. The monitor
+// restarts.".
+const char *confirm_question(Item item, const Settings &s);
+const char *confirm_detail(Item item, const Settings &s);
 
 // Item index offset steps from `item`, wrapped into the carousel.
 int wrap(int item, int offset);

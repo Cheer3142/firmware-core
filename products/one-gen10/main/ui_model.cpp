@@ -81,6 +81,15 @@ View wrap_view(View view, int offset) {
 
 Result handle(State &state, Input input) {
   Result r;
+  if (input == Input::Hold) {
+    if (state.screen == Screen::Home) {
+      return r;
+    }
+    r.close_portal = state.screen == Screen::WifiSetup;
+    state.screen = Screen::Home;
+    r.redraw = Redraw::Fast;
+    return r;
+  }
   if (state.screen == Screen::Home) {
     if (input == Input::Middle) {
       state.screen = Screen::Settings;
@@ -107,11 +116,42 @@ Result handle(State &state, Input input) {
     r.redraw = Redraw::Fast;
     return r;
   }
-  const Item item = static_cast<Item>(state.item);
-  if (item == Item::WifiSetup) {
+  if (state.screen == Screen::Confirm) {
+    if (input != Input::Middle) {
+      state.confirm_yes = input == Input::Right;
+      r.redraw = Redraw::Partial;
+      return r;
+    }
+    state.screen = Screen::Settings;
+    r.redraw = Redraw::Fast;
+    if (state.confirm_yes) {
+      r.settings_changed = change(state.confirm_item, state.settings) != Redraw::None;
+      r.restart = state.confirm_item == Item::Wifi;
+    }
+    return r;
+  }
+  if (state.screen == Screen::SetupChoice) {
+    if (input != Input::Middle) {
+      state.setup_hotspot = input == Input::Right;
+      r.redraw = Redraw::Partial;
+      return r;
+    }
     state.screen = Screen::WifiSetup;
-    state.setup_hotspot = false;
     r.open_portal = !state.settings.offline;
+    r.redraw = Redraw::Fast;
+    return r;
+  }
+  const Item item = static_cast<Item>(state.item);
+  if (needs_confirm(item)) {
+    state.screen = Screen::Confirm;
+    state.confirm_item = item;
+    state.confirm_yes = false;
+    r.redraw = Redraw::Fast;
+    return r;
+  }
+  if (item == Item::WifiSetup) {
+    state.screen = Screen::SetupChoice;
+    state.setup_hotspot = false;
     r.redraw = Redraw::Fast;
     return r;
   }
@@ -122,8 +162,38 @@ Result handle(State &state, Input input) {
   }
   r.redraw = change(item, state.settings);
   r.settings_changed = r.redraw != Redraw::None;
-  r.restart = item == Item::Wifi;
   return r;
+}
+
+bool needs_confirm(Item item) {
+  return item == Item::Wifi || item == Item::Cloud || item == Item::Layout;
+}
+
+const char *confirm_question(Item item, const Settings &s) {
+  switch (item) {
+  case Item::Wifi:
+    return s.offline ? "Disable offline mode?" : "Enable offline mode?";
+  case Item::Cloud:
+    return s.cloud ? "Disable cloud?" : "Enable cloud?";
+  case Item::Layout:
+    return s.minimal ? "Switch to Full layout?" : "Switch to Minimal layout?";
+  default:
+    return "";
+  }
+}
+
+const char *confirm_detail(Item item, const Settings &s) {
+  switch (item) {
+  case Item::Wifi:
+    return s.offline ? "WiFi and cloud on. The monitor restarts."
+                     : "WiFi and cloud off. The monitor restarts.";
+  case Item::Cloud:
+    return s.cloud ? "Readings stay on this monitor." : "Readings go to AirGradient.";
+  case Item::Layout:
+    return s.minimal ? "Names and units on every view." : "Less text, larger figures.";
+  default:
+    return "";
+  }
 }
 
 const char *item_name(Item item) {
@@ -143,7 +213,7 @@ const char *item_name(Item item) {
   case Item::Layout:
     return "Layout";
   case Item::Wifi:
-    return "WiFi";
+    return "Offline";
   case Item::Cloud:
     return "Cloud";
   case Item::WifiSetup:
@@ -173,9 +243,9 @@ const char *item_value(Item item, const Settings &s) {
   case Item::Layout:
     return s.minimal ? "Minimal" : "Full";
   case Item::Wifi:
-    return s.offline ? "Off" : "On";
+    return s.offline ? "Enable" : "Disable";
   case Item::Cloud:
-    return s.cloud ? "On" : "Off";
+    return s.cloud ? "Enable" : "Disable";
   case Item::WifiSetup:
     return "Open";
   default:

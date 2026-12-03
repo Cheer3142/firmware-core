@@ -209,12 +209,16 @@ TEST_CASE("Layout toggles Full and Minimal and repaints the whole screen") {
   State s = in_settings(Item::Layout);
   REQUIRE(std::strcmp(item_name(Item::Layout), "Layout") == 0);
   REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Full") == 0);
-  Result r = handle(s, Input::Middle);
+  Result r = handle(s, Input::Middle); // Confirm page
+  handle(s, Input::Right);
+  r = handle(s, Input::Middle);
   REQUIRE(r.settings_changed);
   REQUIRE(r.redraw == Redraw::Fast);
   REQUIRE(s.settings.minimal);
   REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Minimal") == 0);
-  r = handle(s, Input::Middle);
+  handle(s, Input::Middle);
+  handle(s, Input::Right);
+  handle(s, Input::Middle);
   REQUIRE_FALSE(s.settings.minimal);
 }
 
@@ -276,12 +280,30 @@ TEST_CASE("UTC offset comes from the local clock time of a UTC instant") {
   REQUIRE(utc_offset_s(day + 10 * 3600, 15, 30, 0) == 5 * 3600 + 30 * 60);
 }
 
-TEST_CASE("WiFi setup opens over BLE; left / right switch, middle goes back") {
+TEST_CASE("WiFi setup asks App or Hotspot first") {
   State s = in_settings(Item::WifiSetup);
   s.setup_hotspot = true; // left from an earlier visit
+  Result r = handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::SetupChoice);
+  REQUIRE_FALSE(s.setup_hotspot); // App is the default
+  REQUIRE_FALSE(r.open_portal);
+  REQUIRE(r.redraw == Redraw::Fast);
+
+  r = handle(s, Input::Right);
+  REQUIRE(s.setup_hotspot);
+  REQUIRE(r.redraw == Redraw::Partial);
+  r = handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::WifiSetup);
+  REQUIRE(s.setup_hotspot);
+  REQUIRE(r.open_portal);
+}
+
+TEST_CASE("WiFi setup opens over BLE; left / right switch, middle goes back") {
+  State s = in_settings(Item::WifiSetup);
   REQUIRE(std::strcmp(item_name(Item::WifiSetup), "WiFi setup") == 0);
   REQUIRE(std::strcmp(item_value(Item::WifiSetup, s.settings), "Open") == 0);
-  Result r = handle(s, Input::Middle);
+  handle(s, Input::Middle);
+  Result r = handle(s, Input::Middle); // App
   REQUIRE(s.screen == Screen::WifiSetup);
   REQUIRE_FALSE(s.setup_hotspot);
   REQUIRE(r.open_portal);
@@ -308,17 +330,20 @@ TEST_CASE("WiFi setup opens over BLE; left / right switch, middle goes back") {
   REQUIRE(r.redraw == Redraw::Fast);
 }
 
-TEST_CASE("WiFi off is offline mode and asks for a restart") {
+TEST_CASE("Offline mode turns WiFi off and asks for a restart") {
   State s = in_settings(Item::Wifi);
-  REQUIRE(std::strcmp(item_name(Item::Wifi), "WiFi") == 0);
-  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "On") == 0);
+  REQUIRE(std::strcmp(item_name(Item::Wifi), "Offline") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Disable") == 0);
+  handle(s, Input::Middle);
+  handle(s, Input::Right);
   Result r = handle(s, Input::Middle);
   REQUIRE(s.settings.offline);
   REQUIRE(r.settings_changed);
   REQUIRE(r.restart);
-  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Off") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Enable") == 0);
 
   s.item = static_cast<int>(Item::WifiSetup);
+  handle(s, Input::Middle);
   r = handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::WifiSetup);
   REQUIRE_FALSE(r.open_portal);
@@ -329,10 +354,94 @@ TEST_CASE("WiFi off is offline mode and asks for a restart") {
 TEST_CASE("Cloud toggles without a restart and starts on") {
   State s = in_settings(Item::Cloud);
   REQUIRE(std::strcmp(item_name(Item::Cloud), "Cloud") == 0);
-  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "On") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "Enable") == 0);
+  handle(s, Input::Middle);
+  handle(s, Input::Right);
   const Result r = handle(s, Input::Middle);
   REQUIRE_FALSE(s.settings.cloud);
   REQUIRE(r.settings_changed);
   REQUIRE_FALSE(r.restart);
-  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "Off") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "Disable") == 0);
+}
+
+TEST_CASE("WiFi, Cloud and Layout ask on a Confirm page; No is the default") {
+  for (Item item : {Item::Wifi, Item::Cloud, Item::Layout}) {
+    State s = in_settings(item);
+    const Settings before = s.settings;
+    REQUIRE(needs_confirm(item));
+    Result r = handle(s, Input::Middle);
+    REQUIRE(s.screen == Screen::Confirm);
+    REQUIRE(s.confirm_item == item);
+    REQUIRE_FALSE(s.confirm_yes);
+    REQUIRE_FALSE(r.settings_changed);
+    REQUIRE(r.redraw == Redraw::Fast);
+    REQUIRE(std::strlen(confirm_question(item, s.settings)) > 0);
+    REQUIRE(std::strlen(confirm_detail(item, s.settings)) > 0);
+
+    r = handle(s, Input::Right);
+    REQUIRE(s.confirm_yes);
+    REQUIRE(r.redraw == Redraw::Partial);
+    r = handle(s, Input::Left);
+    REQUIRE_FALSE(s.confirm_yes);
+
+    r = handle(s, Input::Middle); // No
+    REQUIRE(s.screen == Screen::Settings);
+    REQUIRE(s.item == static_cast<int>(item));
+    REQUIRE_FALSE(r.settings_changed);
+    REQUIRE_FALSE(r.restart);
+    REQUIRE(s.settings.offline == before.offline);
+    REQUIRE(s.settings.cloud == before.cloud);
+    REQUIRE(s.settings.minimal == before.minimal);
+  }
+  for (Item item : {Item::Frontlight, Item::TempUnit, Item::Theme}) {
+    REQUIRE_FALSE(needs_confirm(item));
+  }
+}
+
+TEST_CASE("Confirm questions follow the current value") {
+  Settings s;
+  REQUIRE(std::strcmp(confirm_question(Item::Wifi, s), "Enable offline mode?") == 0);
+  s.offline = true;
+  REQUIRE(std::strcmp(confirm_question(Item::Wifi, s), "Disable offline mode?") == 0);
+  REQUIRE(std::strcmp(confirm_question(Item::Cloud, s), "Disable cloud?") == 0);
+  s.minimal = true;
+  REQUIRE(std::strcmp(confirm_question(Item::Layout, s), "Switch to Full layout?") == 0);
+}
+
+TEST_CASE("Hold goes back to Home from every page") {
+  State s;
+  s.view = View::Pm25;
+  REQUIRE(handle(s, Input::Hold).redraw == Redraw::None);
+  REQUIRE(s.screen == Screen::Home);
+
+  s = in_settings(Item::Theme);
+  s.view = View::Pm25;
+  Result r = handle(s, Input::Hold);
+  REQUIRE(s.screen == Screen::Home);
+  REQUIRE(s.view == View::Pm25);
+  REQUIRE(r.redraw == Redraw::Fast);
+  REQUIRE_FALSE(r.close_portal);
+  REQUIRE_FALSE(r.settings_changed);
+
+  s = in_settings(Item::WifiSetup);
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::SetupChoice);
+  r = handle(s, Input::Hold);
+  REQUIRE(s.screen == Screen::Home);
+  REQUIRE_FALSE(r.close_portal);
+
+  s = in_settings(Item::WifiSetup);
+  handle(s, Input::Middle);
+  handle(s, Input::Middle);
+  r = handle(s, Input::Hold);
+  REQUIRE(s.screen == Screen::Home);
+  REQUIRE(r.close_portal);
+
+  s = in_settings(Item::Cloud);
+  handle(s, Input::Middle);
+  handle(s, Input::Right);
+  r = handle(s, Input::Hold);
+  REQUIRE(s.screen == Screen::Home);
+  REQUIRE_FALSE(r.settings_changed);
+  REQUIRE(s.settings.cloud);
 }

@@ -37,12 +37,17 @@ constexpr int kMaxNonFullRefreshes = 20; // fast or partial in a row before a fu
 constexpr uint32_t kBusyPollMs = 10;
 constexpr uint32_t kBusyTimeoutMs = 10000;
 constexpr uint32_t kResetPulseMs = 10;
+// Border waveform (0x3C): follow the LUT for the paper colour of the theme,
+// LUT1 (white) or LUT0 (black, inverted frame).
+constexpr uint8_t kBorderWhite = 0x05;
+constexpr uint8_t kBorderBlack = 0x04;
 
 spi_device_handle_t s_spi = nullptr;
 uint8_t *s_tx = nullptr; // DMA-capable frame in panel layout
 uint8_t s_canvas[kCanvasBytes];
 u8g2_t s_u8g2;
 bool s_ok = false;
+uint8_t s_border = kBorderWhite; // for the frame being sent
 bool s_image_on_glass = false;
 int s_non_full = 0;
 
@@ -157,7 +162,7 @@ esp_err_t refresh_full() {
   EPD_TRY(set_gate_and_entry());
   EPD_TRY(set_window());
   EPD_TRY(cmd(0x3C)); // border waveform
-  EPD_TRY(data(0x05));
+  EPD_TRY(data(s_border));
   EPD_TRY(cmd(0x21));
   EPD_TRY(data(0x00));
   EPD_TRY(data(0x80));
@@ -182,6 +187,8 @@ esp_err_t refresh_fast() {
   EPD_TRY(activate(0x91));
   EPD_TRY(set_gate_and_entry());
   EPD_TRY(set_window());
+  EPD_TRY(cmd(0x3C));
+  EPD_TRY(data(s_border));
   EPD_TRY(write_both_planes());
   return activate(0xC7);
 }
@@ -315,6 +322,7 @@ bool show(Refresh mode, bool inverted) {
     mode = Refresh::Full;
   }
   canvas_to_frame(inverted);
+  s_border = inverted ? kBorderBlack : kBorderWhite;
   const int64_t start_us = esp_timer_get_time();
   esp_err_t err = ESP_OK;
   switch (mode) {

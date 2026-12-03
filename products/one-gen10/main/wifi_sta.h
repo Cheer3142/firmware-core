@@ -68,6 +68,8 @@ PortalState wifi_portal_state();
 // True from wifi_portal_open() until setup is torn down, and while it is
 // switching to the other way.
 bool wifi_portal_is_open();
+// True while setup is closing to open the other way.
+bool wifi_portal_switching();
 // Call about once a second from a product task: cancels a join that has not
 // got an IP within board::kPortalJoinTimeoutMs, so the page shows Failed and
 // the phone can pick a network again; after the hotspot closes, reconnects

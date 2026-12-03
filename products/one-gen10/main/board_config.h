@@ -46,6 +46,7 @@ inline constexpr uint32_t kFrontlightPwmHz = 5000;
 // CS1 / CS2 / CS3 are the left, middle and right pads.
 inline constexpr uint8_t kTouchAddr = 0x28;
 inline constexpr uint32_t kTouchPollMs = 30;
+inline constexpr uint32_t kPadHoldMs = 2000; // hold the middle pad: back to Home
 
 // Sensor timing.
 inline constexpr uint32_t kSensorPowerUpMs = 1000;

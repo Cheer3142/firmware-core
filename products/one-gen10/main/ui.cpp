@@ -7,6 +7,7 @@
 
 #include "ui.h"
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 
@@ -30,6 +31,8 @@
 #include "trend.h"
 #include "ui_model.h"
 #include "wifi_sta.h"
+
+#include "services/provisioning_qr.h"
 
 static constexpr const char *TAG = "ui";
 
@@ -56,6 +59,7 @@ QueueHandle_t s_pads = nullptr;
 ui_model::State s_state;
 uint32_t s_shown_seq = 0;
 PortalState s_portal_shown = PortalState::Off;
+bool s_switching_shown = false;
 const char *s_problem_shown = nullptr; // network problem in the Home header
 int64_t s_last_data_us = 0;
 char s_serial[13] = "";
@@ -857,56 +861,198 @@ void draw_settings() {
 
 /* ------------------------------------------------------------------ loop */
 
-// WiFi setup page, one way at a time: steps for the AirGradient app (BLE) or
-// the hotspot while setup is open, then the result. Left / right switch to
-// the other way, middle goes back to Settings (ui_model).
+// Setup QR, encoded once per way: the app link for BLE, a WIFI: join code for
+// the open hotspot.
+AirgradientProvisioning::QrCode s_qr;
+int s_qr_way = -1; // 0 app, 1 hotspot, -1 not encoded
+
+const AirgradientProvisioning::QrCode &setup_qr(bool hotspot) {
+  const int way = hotspot ? 1 : 0;
+  if (s_qr_way != way) {
+    s_qr_way = way;
+    if (hotspot) {
+      AirgradientProvisioning::encode_wifi_qr(wifi_portal_name(), "",
+                                              AirgradientProvisioning::WifiAuth::None, &s_qr);
+    } else {
+      AirgradientProvisioning::encode_go_to_app_qr(&s_qr);
+    }
+    ESP_LOGI(TAG, "setup QR %s: %d modules", hotspot ? "hotspot" : "app", s_qr.size());
+  }
+  return s_qr;
+}
+
+// Draws `qr` with its top right corner at (right, top), dark modules on a
+// light ground in both themes (a phone does not read an inverted code): in
+// the dark theme the whole frame is inverted, so the ground is drawn as ink
+// and the modules as paper. Returns the width taken, 0 when nothing is drawn.
+int draw_qr(const AirgradientProvisioning::QrCode &qr, int right, int top) {
+  constexpr int kModulePx = 2;
+  constexpr int kQuietModules = 2;
+  const int modules = qr.size();
+  if (modules <= 0) {
+    return 0;
+  }
+  const int total = (modules + 2 * kQuietModules) * kModulePx;
+  const int x0 = right - total;
+  const bool dark = s_state.settings.dark;
+  if (dark) {
+    box(x0, top, total, total);
+    u8g2_SetDrawColor(g(), 0);
+  }
+  const int ox = x0 + kQuietModules * kModulePx;
+  const int oy = top + kQuietModules * kModulePx;
+  for (int row = 0; row < modules; ++row) {
+    for (int col = 0; col < modules; ++col) {
+      if (qr.module_on(col, row)) {
+        u8g2_DrawBox(g(), ox + col * kModulePx, oy + row * kModulePx, kModulePx, kModulePx);
+      }
+    }
+  }
+  u8g2_SetDrawColor(g(), 1);
+  return total;
+}
+
+// One answer button of the Confirm page; the chosen one is filled.
+void confirm_button(int x, int y, int w, int h, const char *label, bool chosen) {
+  u8g2_SetFont(g(), u8g2_font_helvB10_tf);
+  if (chosen) {
+    u8g2_DrawRBox(g(), x, y, w, h, 3);
+    u8g2_SetDrawColor(g(), 0);
+  } else {
+    u8g2_DrawRFrame(g(), x, y, w, h, 3);
+  }
+  text_centre(x + w / 2, y + h - 5, label);
+  u8g2_SetDrawColor(g(), 1);
+}
+
+// A two-answer page: Settings title with the item at the top right, the
+// question and what it means, two buttons with the chosen one filled, and the
+// pad legend (left picks the first answer, right the second, middle applies).
+void draw_two_answers(const char *item, const char *question, const char *detail,
+                      const char *first, const char *second, bool second_chosen,
+                      const char *middle) {
+  if (!s_state.settings.minimal) {
+    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    text(M, kTitleBase, "Settings");
+  }
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_right(W - M, kTitleBase - 2, item);
+  box(M, kRuleY, W - 2 * M, 4);
+
+  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  text_centre(W / 2, 46, question);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_centre(W / 2, 62, detail);
+
+  constexpr int kButtonW = 76;
+  constexpr int kButtonH = 22;
+  constexpr int kButtonY = 74;
+  constexpr int kGap = 20;
+  confirm_button(W / 2 - kGap / 2 - kButtonW, kButtonY, kButtonW, kButtonH, first, !second_chosen);
+  confirm_button(W / 2 + kGap / 2, kButtonY, kButtonW, kButtonH, second, second_chosen);
+  char left[16];
+  char right[16];
+  snprintf(left, sizeof(left), "%s", first);
+  snprintf(right, sizeof(right), "%s", second);
+  left[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(left[0])));
+  right[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(right[0])));
+  pad_legend(left, middle, right);
+}
+
+// Confirm page for Offline, Cloud and Layout: No / Yes (ui_model).
+void draw_confirm() {
+  const ui_model::Item item = s_state.confirm_item;
+  draw_two_answers(ui_model::item_name(item), ui_model::confirm_question(item, s_state.settings),
+                   ui_model::confirm_detail(item, s_state.settings), "No", "Yes",
+                   s_state.confirm_yes, "confirm");
+}
+
+// WiFi setup choice: the AirGradient app (BLE) or the hotspot (ui_model).
+void draw_setup_choice() {
+  draw_two_answers("WiFi setup", "Connect to Wi-Fi by", "The AirGradient app, or a hotspot.",
+                   "App", "Hotspot", s_state.setup_hotspot, "open");
+}
+
+// Icons for the way WiFi setup is open, 10 px tall, bottom on `base`.
+constexpr int kSetupIconW = 7;
+
+// WiFi icon from u8g2_font_siji_t_6x10, as on GO.
+void wifi_icon(int x, int base) {
+  u8g2_SetFont(g(), u8g2_font_siji_t_6x10);
+  u8g2_DrawGlyph(g(), x, base, 0xE04B);
+}
+
+// Phone: a rounded body with a screen line at the top and a button dot.
+void phone_icon(int x, int base) {
+  const int top = base - 10;
+  u8g2_DrawRFrame(g(), x, top, kSetupIconW, 11, 1);
+  u8g2_DrawHLine(g(), x + 2, top + 2, kSetupIconW - 4);
+  u8g2_DrawPixel(g(), x + kSetupIconW / 2, base - 2);
+}
+
+// WiFi setup page, one way at a time, worded as on GO: a QR at the right (the
+// app link for BLE, a join code for the hotspot), what to do and the status
+// at the left; then the result. Left / right switch to the other way, middle
+// goes back to Settings (ui_model).
 void draw_wifi_setup() {
   const PortalState st = wifi_portal_state();
+  const bool switching = wifi_portal_switching();
   s_portal_shown = st;
+  s_switching_shown = switching;
   const bool hotspot = s_state.setup_hotspot;
   if (!s_state.settings.minimal) {
     u8g2_SetFont(g(), u8g2_font_helvB14_tf);
     text(M, kTitleBase, "WiFi setup");
   }
-  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text_right(W - M, kTitleBase - 2, hotspot ? "Hotspot" : "App");
+  // Top right: the way that is open, with its icon; the Minimal layout keeps
+  // the icon only.
+  const int icon_x = W - M - kSetupIconW;
+  if (hotspot) {
+    wifi_icon(icon_x, kTitleBase - 2);
+  } else {
+    phone_icon(icon_x, kTitleBase - 2);
+  }
+  if (!s_state.settings.minimal) {
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+    text_right(icon_x - 3, kTitleBase - 2,
+               hotspot ? "Connect to Wi-Fi by Hotspot" : "Connect to Wi-Fi by App");
+  }
   box(M, kRuleY, W - 2 * M, 4);
 
-  if (st == PortalState::Open || st == PortalState::Failed) {
-    const char *last = st == PortalState::Failed ? "3  Could not join, try again"
-                                                 : "3  Pick your network";
-    const char *serial = wifi_portal_name() + std::strlen("airgradient-");
-    const char *app[3][2] = {
-        {"1  Open the AirGradient app", ""},
-        {"2  Pick this monitor", serial},
-        {last, ""},
-    };
-    const char *portal[3][2] = {
-        {"1  Join WiFi", wifi_portal_name()},
-        {"2  Open", "192.168.4.1"},
-        {last, ""},
-    };
-    const char *(*steps)[2] = hotspot ? portal : app;
-    for (int i = 0; i < 3; ++i) {
-      const int base = 42 + i * 18;
-      u8g2_SetFont(g(), u8g2_font_helvR10_tr);
-      const int label_w = text_w(steps[i][0]);
-      text(M, base, steps[i][0]);
-      u8g2_SetFont(g(), u8g2_font_helvB10_tf);
-      if (text_w(steps[i][1]) > W - 2 * M - label_w - 8) {
-        u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-      }
-      text_right(W - M, base, steps[i][1]);
+  if (switching || st == PortalState::Open || st == PortalState::Failed ||
+      st == PortalState::Connecting) {
+    constexpr int kTop = kRuleY + 6;
+    constexpr int kBottom = 104; // above the pad legend
+    const AirgradientProvisioning::QrCode &qr = setup_qr(hotspot);
+    const int qr_px = qr.size() > 0 ? (qr.size() + 4) * 2 : 0;
+    draw_qr(qr, W - M, kTop + (kBottom - kTop - qr_px) / 2);
+
+    u8g2_SetFont(g(), u8g2_font_helvB10_tf);
+    text(M, 40, hotspot ? "Scan to join hotspot" : "Scan to get the app");
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+    if (hotspot) {
+      text(M, 56, wifi_portal_name());
+      text(M, 68, "No password");
+    } else {
+      text(M, 56, "Use AirGradient app");
+      text(M, 68, "to continue");
     }
+    const char *status = hotspot ? "Waiting for setup..." : "Waiting for app...";
+    if (switching) {
+      status = hotspot ? "Switching to Wi-Fi..." : "Switching to BLE...";
+    } else if (st == PortalState::Connecting) {
+      status = "Connecting...";
+    } else if (st == PortalState::Failed) {
+      status = "Connect failed - try again";
+    }
+    u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+    text(M, 92, status);
   } else {
     char ssid[33] = "";
     const char *line1 = "WiFi is not ready";
     const char *line2 = "Try again in a moment";
-    if (st == PortalState::Connecting) {
-      line1 = "Joining the network...";
-      line2 = "";
-    } else if (st == PortalState::Connected) {
-      line1 = "Connected";
+    if (st == PortalState::Connected) {
+      line1 = "Connected!";
       line2 = wifi_sta_ssid(ssid, sizeof(ssid)) ? ssid : "";
     } else if (st == PortalState::Closed) {
       line1 = "Setup closed";
@@ -941,6 +1087,10 @@ void render(Redraw redraw) {
     draw_home(r);
   } else if (s_state.screen == ui_model::Screen::WifiSetup) {
     draw_wifi_setup();
+  } else if (s_state.screen == ui_model::Screen::Confirm) {
+    draw_confirm();
+  } else if (s_state.screen == ui_model::Screen::SetupChoice) {
+    draw_setup_choice();
   } else {
     draw_settings();
   }
@@ -957,6 +1107,8 @@ ui_model::Input to_input(Pad pad) {
     return ui_model::Input::Left;
   case Pad::Right:
     return ui_model::Input::Right;
+  case Pad::Hold:
+    return ui_model::Input::Hold;
   default:
     return ui_model::Input::Middle;
   }
@@ -1171,7 +1323,9 @@ void ui_task(void *) {
         s_state.screen == ui_model::Screen::Home &&
         network_problem(network_status().state) != s_problem_shown;
     if (data_due() || problem_changed ||
-        (s_state.screen == ui_model::Screen::WifiSetup && wifi_portal_state() != s_portal_shown)) {
+        (s_state.screen == ui_model::Screen::WifiSetup &&
+         (wifi_portal_state() != s_portal_shown ||
+          wifi_portal_switching() != s_switching_shown))) {
       render(Redraw::Partial);
     }
   }

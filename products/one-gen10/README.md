@@ -25,13 +25,13 @@ Pads pressed meanwhile are dropped. Waits and timeouts are in
   NVS is imported once) and tries again every 30 s while disconnected.
 - **Cloud:** every 60 s fetches the device config and uploads the latest
   readings to `hw.airgradient.com` through `airgradient-client`. The config is
-  logged, not applied yet. Settings > Cloud turns this off.
+  logged, not applied yet. Settings > Cloud Disable turns this off.
 - **Firmware updates:** while the cloud is on, checks once an hour through
   `airgradient-ota` ([`main/ota.cpp`](main/ota.cpp)) and restarts into a new
   image. App rollback is on: a new image marks itself valid once WiFi works,
   otherwise the bootloader returns to the previous one. The URL is `http://`
   for now.
-- **Offline mode:** Settings > WiFi Off saves the choice and restarts; the
+- **Offline mode:** Settings > Offline Enable saves the choice and restarts; the
   task then marks the image valid and ends, so WiFi and the cloud stay off.
 - **While WiFi setup is open** BLE or the hotspot holds much of the heap, so
   the scheduled fetch, upload and update check wait until it closes. Only the
@@ -98,17 +98,27 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Plot span
   (1 h / 24 h / 7 d), Theme (Light / Dark), Layout (Full / Minimal; Minimal
   drops the Settings title, shows only the item name in the side slots and
-  the pad legend as symbols), WiFi (On / Off: offline mode, restarts), Cloud
-  (On / Off), WiFi setup. Values are saved in NVS namespace `ui`.
+  the pad legend as symbols), Offline (Enable / Disable: WiFi and cloud off,
+  restarts), Cloud (Enable / Disable), WiFi setup. Offline, Cloud and Layout
+  ask first on a Confirm page (No / Yes, No chosen; left No, right Yes,
+  middle applies). Values are saved in NVS namespace `ui`.
+- **Back to Home:** holding the middle pad for 2 s returns to the Home view
+  from any page (closing WiFi setup, dropping a Confirm). Left and right act
+  when touched; the middle pad acts when the finger lifts.
 - **WiFi setup:** setup from `airgradient-provisioning`, one way at a time
-  (both together leave too little heap for TLS). Middle on WiFi setup opens
-  BLE for the AirGradient app; left / right switch to an open hotspot
-  `airgradient-<serial>` with a captive portal on 192.168.4.1 and back;
-  middle closes setup and returns to Settings. The page shows the steps for
-  the open way, then Joining, Connected or Closed, with the pad legend at the
-  bottom. The network is saved and joined, and the client's "disable cloud"
-  choice sets Cloud; setup closes by itself after 5 minutes. With WiFi off
-  the page says so and nothing opens.
+  (both together leave too little heap for TLS). Middle on WiFi setup asks
+  "Connect to Wi-Fi by" App (BLE for the AirGradient app, the default) or
+  Hotspot (an open hotspot `airgradient-<serial>` with a captive portal on
+  192.168.4.1); middle opens it. On the setup page a QR at the right links to
+  the app or joins the hotspot, the text follows GO ("Scan to get the app",
+  "Scan to join hotspot", "Waiting for app...", "Connect failed - try
+  again"), the top right names the way with its icon (icon only in Minimal),
+  left / right switch to the other way and middle closes setup. The network
+  is saved and joined, and the client's "disable cloud" choice sets Cloud;
+  setup closes by itself after 5 minutes. In offline mode the page says so
+  and nothing opens.
+- **Dark theme:** the panel border is driven black as well (border waveform
+  0x04, LUT0; 0x05 in the light theme).
 
 Screen and view changes use a fast refresh, scrolling and value changes a
 partial refresh, and a theme change a full one. The driver promotes the 21st

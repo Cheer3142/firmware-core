@@ -332,3 +332,5 @@ void wifi_portal_switch(SetupMode mode) {
 }
 
 SetupMode wifi_portal_mode() { return s_mode.load(); }
+
+bool wifi_portal_switching() { return s_switching.load(); }

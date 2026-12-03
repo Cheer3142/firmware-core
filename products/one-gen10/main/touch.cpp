@@ -7,6 +7,8 @@
 
 #include "touch.h"
 
+#include <initializer_list>
+
 #include "esp_log.h"
 #include "freertos/task.h"
 
@@ -103,17 +105,37 @@ uint8_t read_pads() {
   return status & kPadMask;
 }
 
+// Left and right are sent when touched. The middle pad is sent when the
+// finger lifts within board::kPadHoldMs; held that long it sends Pad::Hold
+// once instead, at that moment.
 void touch_task(void *) {
+  constexpr int kMiddle = static_cast<int>(Pad::Middle);
   uint8_t previous = 0;
+  uint32_t middle_ms = 0;
+  bool hold_sent = false;
   while (true) {
     const uint8_t pads = read_pads();
     const uint8_t pressed = pads & static_cast<uint8_t>(~previous);
     previous = pads;
-    for (int i = 0; i < 3; ++i) {
-      if (pressed & (1u << i)) {
-        const Pad pad = static_cast<Pad>(i);
+    for (Pad pad : {Pad::Left, Pad::Right}) {
+      if (pressed & (1u << static_cast<int>(pad))) {
         xQueueSend(s_queue, &pad, 0);
       }
+    }
+    if (pads & (1u << kMiddle)) {
+      middle_ms += board::kTouchPollMs;
+      if (!hold_sent && middle_ms >= board::kPadHoldMs) {
+        hold_sent = true;
+        const Pad pad = Pad::Hold;
+        xQueueSend(s_queue, &pad, 0);
+      }
+    } else {
+      if (middle_ms > 0 && !hold_sent) {
+        const Pad pad = Pad::Middle;
+        xQueueSend(s_queue, &pad, 0);
+      }
+      middle_ms = 0;
+      hold_sent = false;
     }
     vTaskDelay(pdMS_TO_TICKS(board::kTouchPollMs));
   }

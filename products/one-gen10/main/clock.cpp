@@ -23,6 +23,18 @@ namespace {
 // Any time before this is the unset clock, not a synced one.
 constexpr time_t kSyncedAfter = 1735689600; // 2025-01-01 00:00 UTC
 bool s_started = false;
+bool s_tz_set = false;
+
+// The system time survives a software restart (offline mode restarts the
+// monitor), so the time zone is set whether or not SNTP runs.
+void set_timezone() {
+  if (s_tz_set) {
+    return;
+  }
+  s_tz_set = true;
+  setenv("TZ", board::kTimezone, 1);
+  tzset();
+}
 
 } // namespace
 
@@ -31,14 +43,14 @@ void clock_start() {
     return;
   }
   s_started = true;
-  setenv("TZ", board::kTimezone, 1);
-  tzset();
+  set_timezone();
   esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG(board::kNtpServer);
   cfg.sync_cb = [](struct timeval *) { ESP_LOGI(TAG, "time synced"); };
   esp_netif_sntp_init(&cfg);
 }
 
 bool clock_now_local(int64_t &local) {
+  set_timezone();
   const time_t now = time(nullptr);
   if (now < kSyncedAfter) {
     return false;
