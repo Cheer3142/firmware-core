@@ -8,6 +8,7 @@
 #include "ui.h"
 
 #include <cstdio>
+#include <cstring>
 
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -815,6 +816,26 @@ void draw_slot(int x, int w, int item_index, bool centre) {
   u8g2_SetDrawColor(g(), 1);
 }
 
+// Pad legend along the bottom, laid out like the pads: left, middle, right.
+// Minimal layout: the symbols only.
+void pad_legend(const char *left, const char *middle, const char *right) {
+  constexpr int kLegendBase = 116;
+  if (s_state.settings.minimal) {
+    triangle_left(M, kLegendBase);
+    u8g2_DrawDisc(g(), W / 2, kLegendBase - 4, 3, U8G2_DRAW_ALL);
+    triangle_right(W - M - 5, kLegendBase);
+    return;
+  }
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  triangle_left(M, kLegendBase);
+  text(M + 9, kLegendBase, left);
+  const int middle_x = W / 2 - (10 + text_w(middle)) / 2;
+  u8g2_DrawDisc(g(), middle_x + 3, kLegendBase - 4, 3, U8G2_DRAW_ALL);
+  text(middle_x + 10, kLegendBase, middle);
+  triangle_right(W - M - 5, kLegendBase);
+  text_right(W - M - 9, kLegendBase, right);
+}
+
 void draw_settings() {
   // Minimal layout: no title, only the position and the rule.
   if (!s_state.settings.minimal) {
@@ -831,44 +852,41 @@ void draw_settings() {
   draw_slot(72, 106, s_state.item, true);
   draw_slot(182, W - M - 182, ui_model::wrap(s_state.item, 1), false);
 
-  // Pad legend laid out like the pads: left, middle, right. Minimal layout:
-  // the symbols only.
-  constexpr int kLegendBase = 116;
-  if (s_state.settings.minimal) {
-    triangle_left(M, kLegendBase);
-    u8g2_DrawDisc(g(), W / 2, kLegendBase - 4, 3, U8G2_DRAW_ALL);
-    triangle_right(W - M - 5, kLegendBase);
-    return;
-  }
-  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  triangle_left(M, kLegendBase);
-  text(M + 9, kLegendBase, "prev");
-  const char *middle = s_state.item == 0 ? "go home" : "change";
-  const int middle_x = W / 2 - (10 + text_w(middle)) / 2;
-  u8g2_DrawDisc(g(), middle_x + 3, kLegendBase - 4, 3, U8G2_DRAW_ALL);
-  text(middle_x + 10, kLegendBase, middle);
-  triangle_right(W - M - 5, kLegendBase);
-  text_right(W - M - 9, kLegendBase, "next");
+  pad_legend("prev", s_state.item == 0 ? "go home" : "change", "next");
 }
 
 /* ------------------------------------------------------------------ loop */
 
-// WiFi setup page: how to reach the hotspot while it is open, then the
-// result. Any pad closes it (ui_model).
+// WiFi setup page, one way at a time: steps for the AirGradient app (BLE) or
+// the hotspot while setup is open, then the result. Left / right switch to
+// the other way, middle goes back to Settings (ui_model).
 void draw_wifi_setup() {
   const PortalState st = wifi_portal_state();
   s_portal_shown = st;
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-  text(M, kTitleBase, "WiFi setup");
+  const bool hotspot = s_state.setup_hotspot;
+  if (!s_state.settings.minimal) {
+    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    text(M, kTitleBase, "WiFi setup");
+  }
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_right(W - M, kTitleBase - 2, hotspot ? "Hotspot" : "App");
   box(M, kRuleY, W - 2 * M, 4);
 
-  const char *foot = "Any pad: back";
   if (st == PortalState::Open || st == PortalState::Failed) {
-    const char *steps[3][2] = {
+    const char *last = st == PortalState::Failed ? "3  Could not join, try again"
+                                                 : "3  Pick your network";
+    const char *serial = wifi_portal_name() + std::strlen("airgradient-");
+    const char *app[3][2] = {
+        {"1  Open the AirGradient app", ""},
+        {"2  Pick this monitor", serial},
+        {last, ""},
+    };
+    const char *portal[3][2] = {
         {"1  Join WiFi", wifi_portal_name()},
         {"2  Open", "192.168.4.1"},
-        {st == PortalState::Failed ? "3  Could not join, try again" : "3  Pick your network", ""},
+        {last, ""},
     };
+    const char *(*steps)[2] = hotspot ? portal : app;
     for (int i = 0; i < 3; ++i) {
       const int base = 42 + i * 18;
       u8g2_SetFont(g(), u8g2_font_helvR10_tr);
@@ -880,9 +898,6 @@ void draw_wifi_setup() {
       }
       text_right(W - M, base, steps[i][1]);
     }
-    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-    text(M, 98, "Or set up WiFi in the AirGradient app");
-    foot = "Any pad: close";
   } else {
     char ssid[33] = "";
     const char *line1 = "WiFi is not ready";
@@ -894,7 +909,7 @@ void draw_wifi_setup() {
       line1 = "Connected";
       line2 = wifi_sta_ssid(ssid, sizeof(ssid)) ? ssid : "";
     } else if (st == PortalState::Closed) {
-      line1 = "Hotspot closed";
+      line1 = "Setup closed";
       line2 = "Open it again from Settings";
     } else if (s_state.settings.offline) {
       line1 = "WiFi is off";
@@ -905,8 +920,8 @@ void draw_wifi_setup() {
     u8g2_SetFont(g(), u8g2_font_helvR10_tr);
     text_centre(W / 2, 82, line2);
   }
-  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text(M, 116, foot);
+  const char *other = hotspot ? "app" : "hotspot";
+  pad_legend(other, "back", other);
 }
 
 void render(Redraw redraw) {
@@ -973,8 +988,12 @@ Redraw apply_presses(Pad first) {
     redraw = stronger(redraw, r.redraw);
     changed = changed || r.settings_changed;
     restart = restart || r.restart;
+    const SetupMode mode = s_state.setup_hotspot ? SetupMode::Hotspot : SetupMode::App;
     if (r.open_portal) {
-      wifi_portal_open();
+      wifi_portal_open(mode);
+    }
+    if (r.switch_portal) {
+      wifi_portal_switch(mode);
     }
     if (r.close_portal) {
       wifi_portal_close();

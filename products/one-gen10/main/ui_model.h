@@ -57,22 +57,25 @@ struct State {
   Screen screen = Screen::Home;
   View view = View::Summary; // Home view, kept while Settings is open
   int item = 0;              // centre slot of the carousel
+  bool setup_hotspot = false; // WiFi setup over the hotspot, else over BLE (app)
   Settings settings;
 };
 
 struct Result {
   Redraw redraw = Redraw::None;
   bool settings_changed = false;
-  bool open_portal = false;  // start the WiFi setup hotspot
-  bool close_portal = false; // stop it
+  bool open_portal = false;   // start WiFi setup (State::setup_hotspot picks how)
+  bool close_portal = false;  // stop it
+  bool switch_portal = false; // stop it and start the other way
   bool restart = false;      // offline mode changed: save and restart
 };
 
 // Home: left / right step through the views and wrap around; middle opens
 // Settings. Settings: left / right scroll the carousel and wrap around; middle
 // changes the centre item's value, returns to the Home view on Exit, or opens
-// the WiFi setup page (and its hotspot, unless WiFi is off) on WiFi setup. On
-// that page any pad closes the hotspot and returns to Settings. Turning WiFi
+// the WiFi setup page on WiFi setup (setup over BLE for the app first, nothing
+// opens while WiFi is off). On that page left / right switch between the app
+// and the hotspot, middle closes setup and returns to Settings. Turning WiFi
 // on or off asks for a restart.
 Result handle(State &state, Input input);
 

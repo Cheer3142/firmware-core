@@ -55,6 +55,8 @@ std::atomic<bool> s_portal_active{false}; // started and not yet stopped
 std::atomic<int64_t> s_join_started_us{0};  // when the current join began
 std::atomic<bool> s_portal_closed{false};    // hotspot just closed, station not checked yet
 char s_portal_name[32] = "";
+std::atomic<SetupMode> s_mode{SetupMode::App};
+std::atomic<bool> s_switching{false}; // closing to open the other way
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
@@ -87,7 +89,9 @@ void on_portal_event(const ProvisioningEventInfo &info) {
   case ProvisioningEvent::Stopped:
     s_portal_active = false;
     s_portal_closed = true;
-    if (s_portal_state.load() != PortalState::Connected) {
+    if (s_switching.load()) {
+      // keep the page state: the other way opens on the next poll
+    } else if (s_portal_state.load() != PortalState::Connected) {
       s_portal_state = PortalState::Closed;
     }
     s_station->release(now_ms(), station_up());
@@ -199,7 +203,7 @@ bool wifi_sta_ssid(char *out, size_t len) {
   return true;
 }
 
-bool wifi_portal_open() {
+bool wifi_portal_open(SetupMode mode) {
   if (s_wifi == nullptr || s_portal_active.load()) {
     return false;
   }
@@ -214,9 +218,10 @@ bool wifi_portal_open() {
              mac[1], mac[2], mac[3], mac[4], mac[5]);
   }
   ProvisioningConfig cfg = {};
-  // Hotspot and BLE together: the first client picks one and the other is
-  // closed.
-  cfg.transport = ProvisioningTransport::Both;
+  // One way at a time: BLE and the hotspot together leave too little heap.
+  cfg.transport =
+      mode == SetupMode::Hotspot ? ProvisioningTransport::WifiOnly : ProvisioningTransport::BleOnly;
+  s_mode = mode;
   snprintf(cfg.ap.ssid, sizeof(cfg.ap.ssid), "%s", s_portal_name);
   cfg.overall_timeout_ms = board::kPortalTimeoutMs;
   cfg.hostname = s_portal_name;
@@ -231,7 +236,8 @@ bool wifi_portal_open() {
   if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK && ap.primary != 0) {
     cfg.ap.channel = ap.primary;
   }
-  ESP_LOGI(TAG, "hotspot on channel %u", static_cast<unsigned>(cfg.ap.channel));
+  ESP_LOGI(TAG, "WiFi setup over %s, channel %u", mode == SetupMode::Hotspot ? "hotspot" : "BLE",
+           static_cast<unsigned>(cfg.ap.channel));
   s_portal_state = PortalState::Open;
   s_portal_active = true;
   s_station->hold(); // WiFi setup owns the radio until it stops
@@ -248,7 +254,9 @@ bool wifi_portal_open() {
   return true;
 }
 
-void wifi_portal_close() {
+namespace {
+
+void stop_portal() {
   if (s_portal == nullptr || !s_portal_active.load()) {
     return;
   }
@@ -258,7 +266,21 @@ void wifi_portal_close() {
   s_portal->stop(); // holds about 1.5 s after Connected so the phone sees it
 }
 
+} // namespace
+
+void wifi_portal_close() {
+  s_switching = false;
+  stop_portal();
+}
+
 void wifi_portal_poll() {
+  if (s_switching.load() && !s_portal_active.load()) {
+    // The station is checked when this session stops.
+    s_portal_closed = false;
+    s_switching = false;
+    wifi_portal_open(s_mode.load());
+    return;
+  }
   // Closing the hotspot switches the radio back to station only, which can
   // drop the station while no callback of ours is installed. Check the real
   // association once and reconnect if it is gone.
@@ -297,4 +319,16 @@ void wifi_portal_send_ble_status(uint8_t code) {
   s_portal->send_ble_status(code);
 }
 
-bool wifi_portal_is_open() { return s_portal_active.load(); }
+bool wifi_portal_is_open() { return s_portal_active.load() || s_switching.load(); }
+
+void wifi_portal_switch(SetupMode mode) {
+  s_mode = mode;
+  if (!s_portal_active.load()) {
+    wifi_portal_open(mode);
+    return;
+  }
+  s_switching = true;
+  stop_portal();
+}
+
+SetupMode wifi_portal_mode() { return s_mode.load(); }

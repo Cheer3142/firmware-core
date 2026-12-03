@@ -96,15 +96,21 @@ Result handle(State &state, Input input) {
     r.redraw = Redraw::Partial;
     return r;
   }
-  if (state.screen == Screen::WifiSetup) { // any pad closes the hotspot
-    state.screen = Screen::Settings;
-    r.close_portal = true;
+  if (state.screen == Screen::WifiSetup) {
+    if (input == Input::Middle) {
+      state.screen = Screen::Settings;
+      r.close_portal = true;
+    } else {
+      state.setup_hotspot = !state.setup_hotspot;
+      r.switch_portal = !state.settings.offline;
+    }
     r.redraw = Redraw::Fast;
     return r;
   }
   const Item item = static_cast<Item>(state.item);
   if (item == Item::WifiSetup) {
     state.screen = Screen::WifiSetup;
+    state.setup_hotspot = false;
     r.open_portal = !state.settings.offline;
     r.redraw = Redraw::Fast;
     return r;

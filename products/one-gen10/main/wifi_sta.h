@@ -39,11 +39,11 @@ int wifi_sta_rssi();
 // SSID of the access point while connected. False when not connected.
 bool wifi_sta_ssid(char *out, size_t len);
 
-// WiFi setup from airgradient-provisioning: a hotspot with a captive portal
-// and BLE for the AirGradient app, open together. A phone joins the open
+// WiFi setup from airgradient-provisioning, one way at a time: BLE for the
+// AirGradient app, or a hotspot with a captive portal (a phone joins the open
 // network wifi_portal_name() and picks the home network on
-// http://192.168.4.1, or the app sends one over BLE; the network is saved
-// and joined. The first client picks the transport and the other closes.
+// http://192.168.4.1). The network is saved and joined.
+enum class SetupMode : uint8_t { App, Hotspot };
 // The hotspot closes by itself after board::kPortalTimeoutMs.
 enum class PortalState : uint8_t {
   Off,        // never opened, or WiFi not started yet
@@ -54,13 +54,19 @@ enum class PortalState : uint8_t {
   Closed,     // closed by timeout
 };
 
-// Opens the hotspot. False when WiFi has not started or it is already open.
-bool wifi_portal_open();
+// Opens WiFi setup. False when WiFi has not started or setup is already open.
+bool wifi_portal_open(SetupMode mode);
+// Closes setup when open and opens it again the other way once it has
+// stopped (wifi_portal_poll()); opens it when closed.
+void wifi_portal_switch(SetupMode mode);
+// The way setup is open, or was last opened.
+SetupMode wifi_portal_mode();
 // Closes the hotspot (also after Connected: it stays up until closed);
 // nothing happens when it is not open.
 void wifi_portal_close();
 PortalState wifi_portal_state();
-// True from wifi_portal_open() until the hotspot and BLE are torn down.
+// True from wifi_portal_open() until setup is torn down, and while it is
+// switching to the other way.
 bool wifi_portal_is_open();
 // Call about once a second from a product task: cancels a join that has not
 // got an IP within board::kPortalJoinTimeoutMs, so the page shows Failed and

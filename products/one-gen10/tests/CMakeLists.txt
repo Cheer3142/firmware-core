@@ -20,6 +20,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 set(ONE_GEN10_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/../main")
+set(ONE_GEN10_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/../../../components/airgradient-common/include")
 
 add_executable(one_gen10_ui_model_tests
     one_gen10_ui_model.tests.cpp
@@ -27,7 +28,7 @@ add_executable(one_gen10_ui_model_tests
     ${ONE_GEN10_MAIN}/trend.cpp
     ${ONE_GEN10_MAIN}/ui_model.cpp
 )
-target_include_directories(one_gen10_ui_model_tests PRIVATE ${ONE_GEN10_MAIN})
+target_include_directories(one_gen10_ui_model_tests PRIVATE ${ONE_GEN10_MAIN} ${ONE_GEN10_COMMON})
 target_compile_definitions(one_gen10_ui_model_tests PRIVATE TEST_HOST)
 target_link_libraries(one_gen10_ui_model_tests PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(one_gen10_ui_model_tests)

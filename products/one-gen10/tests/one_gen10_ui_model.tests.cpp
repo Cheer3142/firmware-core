@@ -276,25 +276,36 @@ TEST_CASE("UTC offset comes from the local clock time of a UTC instant") {
   REQUIRE(utc_offset_s(day + 10 * 3600, 15, 30, 0) == 5 * 3600 + 30 * 60);
 }
 
-TEST_CASE("WiFi setup opens the portal page; any pad closes it back to Settings") {
+TEST_CASE("WiFi setup opens over BLE; left / right switch, middle goes back") {
   State s = in_settings(Item::WifiSetup);
+  s.setup_hotspot = true; // left from an earlier visit
   REQUIRE(std::strcmp(item_name(Item::WifiSetup), "WiFi setup") == 0);
   REQUIRE(std::strcmp(item_value(Item::WifiSetup, s.settings), "Open") == 0);
   Result r = handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::WifiSetup);
+  REQUIRE_FALSE(s.setup_hotspot);
   REQUIRE(r.open_portal);
   REQUIRE_FALSE(r.close_portal);
   REQUIRE_FALSE(r.settings_changed);
   REQUIRE(r.redraw == Redraw::Fast);
 
-  for (Input in : {Input::Left, Input::Middle, Input::Right}) {
-    s.screen = Screen::WifiSetup;
-    r = handle(s, in);
-    REQUIRE(s.screen == Screen::Settings);
-    REQUIRE(s.item == static_cast<int>(Item::WifiSetup));
-    REQUIRE(r.close_portal);
-    REQUIRE(r.redraw == Redraw::Fast);
-  }
+  r = handle(s, Input::Right);
+  REQUIRE(s.screen == Screen::WifiSetup);
+  REQUIRE(s.setup_hotspot);
+  REQUIRE(r.switch_portal);
+  REQUIRE_FALSE(r.close_portal);
+  REQUIRE(r.redraw == Redraw::Fast);
+
+  r = handle(s, Input::Left);
+  REQUIRE_FALSE(s.setup_hotspot);
+  REQUIRE(r.switch_portal);
+
+  r = handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Settings);
+  REQUIRE(s.item == static_cast<int>(Item::WifiSetup));
+  REQUIRE(r.close_portal);
+  REQUIRE_FALSE(r.switch_portal);
+  REQUIRE(r.redraw == Redraw::Fast);
 }
 
 TEST_CASE("WiFi off is offline mode and asks for a restart") {
@@ -311,6 +322,8 @@ TEST_CASE("WiFi off is offline mode and asks for a restart") {
   r = handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::WifiSetup);
   REQUIRE_FALSE(r.open_portal);
+  r = handle(s, Input::Right);
+  REQUIRE_FALSE(r.switch_portal);
 }
 
 TEST_CASE("Cloud toggles without a restart and starts on") {
