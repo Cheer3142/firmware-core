@@ -2,8 +2,9 @@
 
 Firmware for the AirGradient ONE gen 10 indoor monitor (ESP32-C5). This build
 covers the Home views and the Settings screen, the sensors that feed them, the
-frontlight, the pad LEDs, WiFi with the saved networks and firmware updates
-(OTA). There is no WiFi provisioning, cloud upload or LED bar yet.
+frontlight, the pad LEDs, WiFi (saved networks, setup hotspot), firmware
+updates (OTA) and a clock for the plots. There is no BLE provisioning, cloud
+upload or LED bar yet.
 
 ## Firmware updates
 
@@ -52,9 +53,12 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   - **Plots:** CO2, PM2.5, temperature and humidity over the span chosen in
     Settings (1 h, 24 h or 7 d). The top row gives the name, then min and
     max of the span in brackets (of the stored points), then the current
-    value; a long name falls back to its short form (Temp, RH). Time ticks
-    every 15 min, 6 h or 1 day, each label with its unit. Every span keeps 180 points (one per 20 s,
-    8 min or 56 min) for all four readings at once, 11,136 B of RAM
+    value; a long name falls back to its short form (Temp, RH). The time axis
+    is in clock time once SNTP has synced (ticks at :00/:15/:30/:45, every
+    6 h, or each midnight labelled with the weekday; time zone
+    `board::kTimezone`, UTC+7 for now), otherwise time before now (`-1 h`,
+    `-45 min`, ...). Every span keeps 180 points (one per 20 s, 8 min or
+    56 min) for all four readings at once, 11,136 B of RAM
     ([`main/trend.h`](main/trend.h)). A restart clears them.
   - **System:** S/N (WiFi MAC), model, firmware version, uptime, last reset
     reason, sensors (`All OK`, or `Check` and each sensor missing or not
@@ -72,18 +76,22 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Plot span
   (1 h / 24 h / 7 d), Theme (Light / Dark), Layout (Full / Minimal; Minimal
   drops the Settings title, shows only the item name in the side slots and
-  the pad legend as symbols). Values are saved in NVS
+  the pad legend as symbols), WiFi setup (opens the setup hotspot).
+- **WiFi setup:** middle on WiFi setup opens an open hotspot
+  `airgradient-<serial>` with the captive portal from
+  `airgradient-provisioning` (WiFi only; a stub stands in for the BLE server,
+  so no BLE stack is linked). The page shows the steps (join the hotspot, open
+  192.168.4.1, pick the network), then Joining, Connected or Closed. The
+  network is saved and joined; any pad closes the hotspot, and it closes by
+  itself after 5 minutes. Values are saved in NVS
   namespace `ui`.
 
-Screen changes use a fast refresh, scrolling and value changes a partial
-refresh, and a theme change a full one. The driver promotes the 21st
+Screen changes, scrolling and value changes use a partial refresh (no flash),
+and a theme change a full one. The driver promotes the 21st
 consecutive fast or partial refresh to a full one, to clear ghosting.
 
 Screen logic is in [`main/ui_model.cpp`](main/ui_model.cpp), host-tested in
 [`tests/`](tests/).
-
-Planned once the network stack is in: label the plot time axis in clock time
-(SNTP), for example `14:00` or `Mon`, instead of time before now.
 
 ## Build
 

@@ -24,6 +24,7 @@
 #include "types/ota_types.h"
 
 #include "board_config.h"
+#include "clock.h"
 #include "wifi_sta.h"
 
 static constexpr const char *TAG = "ota";
@@ -35,7 +36,7 @@ constexpr UBaseType_t kTaskPriority = 3;
 constexpr uint32_t kRestartDelayMs = 1000;
 
 // Waits until the station has an IP, starting a new connect attempt every
-// board::kWifiReconnectMs.
+// board::kWifiReconnectMs (none while the WiFi setup hotspot is open).
 void wait_for_wifi() {
   while (!wifi_sta_wait_ip(board::kWifiReconnectMs)) {
     wifi_sta_reconnect();
@@ -67,14 +68,16 @@ OtaStatus check_once(const char *serial) {
 
 void ota_task(void *) {
   const esp_err_t wifi = wifi_sta_connect_stored(board::kWifiConnectTimeoutMs);
-  if (wifi == ESP_ERR_NOT_FOUND || wifi == ESP_FAIL || wifi == ESP_ERR_NO_MEM) {
-    ESP_LOGW(TAG, "no WiFi (%s), no update checks", esp_err_to_name(wifi));
+  if (wifi == ESP_FAIL || wifi == ESP_ERR_NO_MEM) {
+    ESP_LOGW(TAG, "WiFi did not start (%s), no update checks", esp_err_to_name(wifi));
     vTaskDelete(nullptr);
   }
+  // With no saved network this waits until one is set up on the hotspot.
   wait_for_wifi();
   ESP_LOGI(TAG, "WiFi up, free heap %u B, largest block %u B",
            static_cast<unsigned>(esp_get_free_heap_size()),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+  clock_start();
   confirm_running_image();
 
   uint8_t mac[6] = {};

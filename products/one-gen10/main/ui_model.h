@@ -17,7 +17,7 @@
 // Screen state and pad handling, free of hardware so it can be host-tested.
 namespace ui_model {
 
-enum class Screen : uint8_t { Home, Settings };
+enum class Screen : uint8_t { Home, Settings, WifiSetup };
 enum class Input : uint8_t { Left, Middle, Right };
 
 // Settings carousel items, in scroll order.
@@ -29,6 +29,7 @@ enum class Item : uint8_t {
   PlotSpan,
   Theme,
   Layout,
+  WifiSetup,
   Count
 };
 inline constexpr int kItemCount = static_cast<int>(Item::Count);
@@ -60,11 +61,15 @@ struct State {
 struct Result {
   Redraw redraw = Redraw::None;
   bool settings_changed = false;
+  bool open_portal = false;  // start the WiFi setup hotspot
+  bool close_portal = false; // stop it
 };
 
 // Home: left / right step through the views and wrap around; middle opens
 // Settings. Settings: left / right scroll the carousel and wrap around; middle
-// changes the centre item's value, or returns to the Home view on Exit.
+// changes the centre item's value, returns to the Home view on Exit, or opens
+// the WiFi setup page (and its hotspot) on WiFi setup. On that page any pad
+// closes the hotspot and returns to Settings.
 Result handle(State &state, Input input);
 
 // Item index offset steps from `item`, wrapped into the carousel.
@@ -96,6 +101,19 @@ void format_temp(char *out, size_t len, float temp);
 // missing or not reading. The SGP41 counts once found, as its VOC and NOx
 // indexes stay 0 while the algorithm warms up.
 void sensor_status(char *out, size_t len, const Readings &r);
+
+// Plot time axis in clock time. Times are seconds since 1970-01-01 in local
+// time (UTC plus the offset).
+// Tick step for a plot span: 15 min (1 h), 6 h (24 h), 1 day (7 d).
+int clock_tick_step(int span_idx);
+// Ticks on multiples of step_s after now_local - span_s and up to now_local,
+// oldest first; returns how many were written (at most max).
+int clock_ticks(int64_t now_local, int span_s, int step_s, int64_t *out, int max);
+// "HH:MM" for steps under a day, the weekday ("Mon") otherwise.
+void clock_tick_label(char *out, size_t len, int64_t tick_local, int step_s);
+// Seconds to add to the UTC instant utc to get local time, given the local
+// clock time at that instant.
+int utc_offset_s(int64_t utc, int local_hour, int local_min, int local_sec);
 
 } // namespace ui_model
 

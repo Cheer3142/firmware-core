@@ -57,6 +57,13 @@ inline constexpr uint32_t kWifiConnectTimeoutMs = 30000;
 inline constexpr uint32_t kWifiReconnectMs = 30000; // new attempt while offline
 inline constexpr const char *kOtaDomain = "hw.airgradient.com";
 inline constexpr uint32_t kOtaCheckIntervalMs = 60 * 60 * 1000; // once an hour
+inline constexpr uint32_t kPortalTimeoutMs = 5 * 60 * 1000;      // WiFi setup hotspot
+inline constexpr uint32_t kPortalJoinTimeoutMs = 20 * 1000;      // one join from the hotspot
+
+// Clock for the plot time axis. The time zone is fixed until the device gets
+// one from the dashboard or Settings (POSIX TZ string; "ICT-7" is UTC+7).
+inline constexpr const char *kNtpServer = "pool.ntp.org";
+inline constexpr const char *kTimezone = "ICT-7";
 
 // Model number shown on the System page.
 inline constexpr const char *kModel = "I-10PSL-DE";

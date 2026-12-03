@@ -18,6 +18,7 @@
 #include "freertos/task.h"
 
 #include "board_config.h"
+#include "clock.h"
 #include "epaper.h"
 #include "faces.h"
 #include "frontlight.h"
@@ -27,6 +28,7 @@
 #include "touch.h"
 #include "trend.h"
 #include "ui_model.h"
+#include "wifi_sta.h"
 
 static constexpr const char *TAG = "ui";
 
@@ -39,7 +41,7 @@ constexpr int W = epaper::kWidth;
 constexpr int H = epaper::kHeight;
 constexpr int M = 4;           // side margin
 constexpr int kTitleBase = 16; // title baseline
-constexpr int kRuleY = 20;     // rule under the Settings title
+constexpr int kRuleY = 20;     // rule under the Settings and WiFi setup titles
 constexpr uint32_t kTaskStack = 6144;
 constexpr uint32_t kIdleWaitMs = 1000;
 
@@ -52,6 +54,7 @@ const char *const kUgm3 = "\xc2\xb5g/m\xc2\xb3";
 QueueHandle_t s_pads = nullptr;
 ui_model::State s_state;
 uint32_t s_shown_seq = 0;
+PortalState s_portal_shown = PortalState::Off;
 int64_t s_last_data_us = 0;
 char s_serial[13] = "";
 
@@ -330,8 +333,8 @@ void format_plot_value(char *out, size_t len, float v, bool temperature) {
   }
 }
 
-// X axis of a plot span: tick count and the label under each tick (nullptr
-// for none), oldest first.
+// X axis of a plot span before the clock is known: tick count and the label
+// under each tick (nullptr for none), oldest first.
 struct SpanAxis {
   int ticks;
   const char *labels[8];
@@ -409,26 +412,58 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
     u8g2_DrawPixel(g(), x, kY0);
     u8g2_DrawPixel(g(), x, (kY0 + kY1) / 2);
   }
-  const SpanAxis &axis = kSpanAxes[s_state.settings.span_idx % kSpanCount];
+  // Time axis: clock time once SNTP has synced (ticks on clock boundaries,
+  // labels that would run off the plot or into "now" are left out),
+  // otherwise time before now at fixed fractions of the span.
+  auto tick_mark = [&](int x) {
+    u8g2_DrawVLine(g(), x, kY1 - 3, 3);
+    for (int y = kY0 + 4; y < kY1 - 3; y += 4) {
+      u8g2_DrawPixel(g(), x, y);
+    }
+  };
+  const int span = s_state.settings.span_idx % kSpanCount;
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  for (int i = 0; i < axis.ticks; ++i) {
-    const int x = kX0 + i * (kX1 - kX0) / (axis.ticks - 1);
-    if (i > 0 && i < axis.ticks - 1) {
-      u8g2_DrawVLine(g(), x, kY1 - 3, 3);
-      for (int y = kY0 + 4; y < kY1 - 3; y += 4) {
-        u8g2_DrawPixel(g(), x, y);
+  int64_t now_local = 0;
+  if (clock_now_local(now_local)) {
+    const int now_w = text_w("now");
+    text_right(kX1, H - 2, "now");
+    const int step = ui_model::clock_tick_step(span);
+    int64_t ticks[8];
+    const int n = ui_model::clock_ticks(now_local, static_cast<int>(kSpanSeconds[span]), step,
+                                        ticks, 8);
+    for (int i = 0; i < n; ++i) {
+      const int x = kX1 - static_cast<int>((now_local - ticks[i]) * (kX1 - kX0) /
+                                           static_cast<int64_t>(kSpanSeconds[span]));
+      if (x <= kX0 || x >= kX1) {
+        continue;
+      }
+      tick_mark(x);
+      char tick_label[8];
+      ui_model::clock_tick_label(tick_label, sizeof(tick_label), ticks[i], step);
+      const int w = text_w(tick_label);
+      const int lx = x - w / 2;
+      if (lx >= 0 && lx + w <= kX1 - now_w - 4) {
+        text(lx, H - 2, tick_label);
       }
     }
-    const char *tick_label = axis.labels[i];
-    if (tick_label == nullptr) {
-      continue;
-    }
-    if (i == 0) {
-      text(x, H - 2, tick_label);
-    } else if (i == axis.ticks - 1) {
-      text_right(x, H - 2, tick_label);
-    } else {
-      text_centre(x, H - 2, tick_label);
+  } else {
+    const SpanAxis &axis = kSpanAxes[span];
+    for (int i = 0; i < axis.ticks; ++i) {
+      const int x = kX0 + i * (kX1 - kX0) / (axis.ticks - 1);
+      if (i > 0 && i < axis.ticks - 1) {
+        tick_mark(x);
+      }
+      const char *tick_label = axis.labels[i];
+      if (tick_label == nullptr) {
+        continue;
+      }
+      if (i == 0) {
+        text(x, H - 2, tick_label);
+      } else if (i == axis.ticks - 1) {
+        text_right(x, H - 2, tick_label);
+      } else {
+        text_centre(x, H - 2, tick_label);
+      }
     }
   }
 
@@ -810,6 +845,53 @@ void draw_settings() {
 
 /* ------------------------------------------------------------------ loop */
 
+// WiFi setup page: how to reach the hotspot while it is open, then the
+// result. Any pad closes it (ui_model).
+void draw_wifi_setup() {
+  const PortalState st = wifi_portal_state();
+  s_portal_shown = st;
+  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  text(M, kTitleBase, "WiFi setup");
+  box(M, kRuleY, W - 2 * M, 4);
+
+  const char *foot = "Any pad: back";
+  if (st == PortalState::Open || st == PortalState::Failed) {
+    const char *steps[3][2] = {
+        {"1  Join WiFi", wifi_portal_name()},
+        {"2  Open", "192.168.4.1"},
+        {st == PortalState::Failed ? "3  Could not join, try again" : "3  Pick your network", ""},
+    };
+    for (int i = 0; i < 3; ++i) {
+      const int base = 42 + i * 18;
+      u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+      text(M, base, steps[i][0]);
+      u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+      text_right(W - M, base, steps[i][1]);
+    }
+    foot = "Any pad: close";
+  } else {
+    char ssid[33] = "";
+    const char *line1 = "WiFi is not ready";
+    const char *line2 = "Try again in a moment";
+    if (st == PortalState::Connecting) {
+      line1 = "Joining the network...";
+      line2 = "";
+    } else if (st == PortalState::Connected) {
+      line1 = "Connected";
+      line2 = wifi_sta_ssid(ssid, sizeof(ssid)) ? ssid : "";
+    } else if (st == PortalState::Closed) {
+      line1 = "Hotspot closed";
+      line2 = "Open it again from Settings";
+    }
+    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    text_centre(W / 2, 62, line1);
+    u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+    text_centre(W / 2, 82, line2);
+  }
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text(M, 116, foot);
+}
+
 void render(Redraw redraw) {
   epaper::Refresh mode = epaper::Refresh::Partial;
   if (redraw == Redraw::Full) {
@@ -824,6 +906,8 @@ void render(Redraw redraw) {
     s_shown_seq = r.seq;
     s_last_data_us = esp_timer_get_time();
     draw_home(r);
+  } else if (s_state.screen == ui_model::Screen::WifiSetup) {
+    draw_wifi_setup();
   } else {
     draw_settings();
   }
@@ -855,6 +939,12 @@ Redraw apply_presses(Pad first) {
     const ui_model::Result r = ui_model::handle(s_state, to_input(pad));
     redraw = stronger(redraw, r.redraw);
     changed = changed || r.settings_changed;
+    if (r.open_portal) {
+      wifi_portal_open();
+    }
+    if (r.close_portal) {
+      wifi_portal_close();
+    }
   } while (xQueueReceive(s_pads, &pad, 0) == pdTRUE);
   if (changed) {
     frontlight_set(s_state.settings.frontlight);
@@ -914,6 +1004,7 @@ void ui_task(void *) {
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
   while (true) {
     update_trends();
+    wifi_portal_poll();
     Pad pad;
     if (s_pads != nullptr && xQueueReceive(s_pads, &pad, pdMS_TO_TICKS(kIdleWaitMs)) == pdTRUE) {
       const Redraw redraw = apply_presses(pad);
@@ -925,7 +1016,8 @@ void ui_task(void *) {
     if (s_pads == nullptr) {
       vTaskDelay(pdMS_TO_TICKS(kIdleWaitMs));
     }
-    if (data_due()) {
+    if (data_due() ||
+        (s_state.screen == ui_model::Screen::WifiSetup && wifi_portal_state() != s_portal_shown)) {
       render(Redraw::Partial);
     }
   }

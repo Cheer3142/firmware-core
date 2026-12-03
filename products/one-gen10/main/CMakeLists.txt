@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS "main.cpp"
+         "clock.cpp"
          "epaper.cpp"
          "ext_watchdog.cpp"
          "faces.cpp"
@@ -19,7 +20,10 @@ idf_component_register(
     REQUIRES airgradient-common
              airgradient-config
              airgradient-gpio
+             airgradient-ble
+             airgradient-http-server
              airgradient-ota
+             airgradient-provisioning
              airgradient-sensors
              airgradient-serial
              airgradient-watchdog

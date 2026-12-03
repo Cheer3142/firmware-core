@@ -27,7 +27,7 @@ State in_settings(Item item) {
 
 TEST_CASE("Home: left and right step through the views and wrap around") {
   State s;
-  REQUIRE(handle(s, Input::Right).redraw == Redraw::Fast);
+  REQUIRE(handle(s, Input::Right).redraw == Redraw::Partial);
   REQUIRE(s.view == View::Co2);
   handle(s, Input::Right);
   REQUIRE(s.view == View::Pm25);
@@ -53,7 +53,7 @@ TEST_CASE("Home: middle opens Settings at Exit; Exit returns to the same view") 
   s.view = View::Pm25;
   s.item = 3;
   const Result r = handle(s, Input::Middle);
-  REQUIRE(r.redraw == Redraw::Fast);
+  REQUIRE(r.redraw == Redraw::Partial);
   REQUIRE(s.screen == Screen::Settings);
   REQUIRE(s.item == static_cast<int>(Item::Exit));
 
@@ -80,7 +80,7 @@ TEST_CASE("Middle on Exit returns Home without changing settings") {
   State s = in_settings(Item::Exit);
   const Result r = handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::Home);
-  REQUIRE(r.redraw == Redraw::Fast);
+  REQUIRE(r.redraw == Redraw::Partial);
   REQUIRE_FALSE(r.settings_changed);
 }
 
@@ -211,7 +211,7 @@ TEST_CASE("Layout toggles Full and Minimal and repaints the whole screen") {
   REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Full") == 0);
   Result r = handle(s, Input::Middle);
   REQUIRE(r.settings_changed);
-  REQUIRE(r.redraw == Redraw::Fast);
+  REQUIRE(r.redraw == Redraw::Partial);
   REQUIRE(s.settings.minimal);
   REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Minimal") == 0);
   r = handle(s, Input::Middle);
@@ -231,4 +231,68 @@ TEST_CASE("Faces follow the LED colour of each level") {
   }
   REQUIRE(co2_face(0) == -1);
   REQUIRE(pm25_face(0) == -1);
+}
+
+namespace {
+constexpr int64_t kDay = 86400;
+// 2024-10-04 (a Friday), 14:37:20 local.
+constexpr int64_t kNowLocal = 20000 * kDay + 14 * 3600 + 37 * 60 + 20;
+} // namespace
+
+TEST_CASE("Clock ticks fall on clock boundaries inside the span, oldest first") {
+  int64_t ticks[8];
+  char label[16];
+  REQUIRE(clock_tick_step(0) == 15 * 60);
+  REQUIRE(clock_tick_step(1) == 6 * 3600);
+  REQUIRE(clock_tick_step(2) == kDay);
+
+  int n = clock_ticks(kNowLocal, 3600, clock_tick_step(0), ticks, 8);
+  REQUIRE(n == 4);
+  clock_tick_label(label, sizeof(label), ticks[0], clock_tick_step(0));
+  REQUIRE(std::strcmp(label, "13:45") == 0);
+  clock_tick_label(label, sizeof(label), ticks[3], clock_tick_step(0));
+  REQUIRE(std::strcmp(label, "14:30") == 0);
+
+  n = clock_ticks(kNowLocal, 86400, clock_tick_step(1), ticks, 8);
+  REQUIRE(n == 4);
+  clock_tick_label(label, sizeof(label), ticks[0], clock_tick_step(1));
+  REQUIRE(std::strcmp(label, "18:00") == 0);
+  clock_tick_label(label, sizeof(label), ticks[1], clock_tick_step(1));
+  REQUIRE(std::strcmp(label, "00:00") == 0);
+
+  n = clock_ticks(kNowLocal, 7 * 86400, clock_tick_step(2), ticks, 8);
+  REQUIRE(n == 7);
+  clock_tick_label(label, sizeof(label), ticks[6], clock_tick_step(2));
+  REQUIRE(std::strcmp(label, "Fri") == 0);
+  clock_tick_label(label, sizeof(label), ticks[0], clock_tick_step(2));
+  REQUIRE(std::strcmp(label, "Sat") == 0);
+}
+
+TEST_CASE("UTC offset comes from the local clock time of a UTC instant") {
+  const int64_t day = 20000 * kDay;
+  REQUIRE(utc_offset_s(day + 7 * 3600, 14, 0, 0) == 7 * 3600);
+  REQUIRE(utc_offset_s(day + 20 * 3600, 3, 0, 0) == 7 * 3600);
+  REQUIRE(utc_offset_s(day + 2 * 3600, 21, 0, 0) == -5 * 3600);
+  REQUIRE(utc_offset_s(day + 10 * 3600, 15, 30, 0) == 5 * 3600 + 30 * 60);
+}
+
+TEST_CASE("WiFi setup opens the portal page; any pad closes it back to Settings") {
+  State s = in_settings(Item::WifiSetup);
+  REQUIRE(std::strcmp(item_name(Item::WifiSetup), "WiFi setup") == 0);
+  REQUIRE(std::strcmp(item_value(Item::WifiSetup, s.settings), "Open") == 0);
+  Result r = handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::WifiSetup);
+  REQUIRE(r.open_portal);
+  REQUIRE_FALSE(r.close_portal);
+  REQUIRE_FALSE(r.settings_changed);
+  REQUIRE(r.redraw == Redraw::Partial);
+
+  for (Input in : {Input::Left, Input::Middle, Input::Right}) {
+    s.screen = Screen::WifiSetup;
+    r = handle(s, in);
+    REQUIRE(s.screen == Screen::Settings);
+    REQUIRE(s.item == static_cast<int>(Item::WifiSetup));
+    REQUIRE(r.close_portal);
+    REQUIRE(r.redraw == Redraw::Partial);
+  }
 }

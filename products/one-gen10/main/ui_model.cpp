@@ -55,7 +55,7 @@ Redraw change(Item item, Settings &s) {
     return Redraw::Full; // every pixel flips; a partial refresh would ghost
   case Item::Layout:
     s.minimal = !s.minimal;
-    return Redraw::Fast; // the legend changes shape
+    return Redraw::Partial;
   default:
     return Redraw::None;
   }
@@ -82,18 +82,30 @@ Result handle(State &state, Input input) {
     } else {
       state.view = wrap_view(state.view, input == Input::Right ? 1 : -1);
     }
-    r.redraw = Redraw::Fast;
+    r.redraw = Redraw::Partial;
     return r;
   }
-  if (input == Input::Left || input == Input::Right) {
+  if (state.screen == Screen::Settings && (input == Input::Left || input == Input::Right)) {
     state.item = wrap(state.item, input == Input::Right ? 1 : -1);
     r.redraw = Redraw::Partial;
     return r;
   }
+  if (state.screen == Screen::WifiSetup) { // any pad closes the hotspot
+    state.screen = Screen::Settings;
+    r.close_portal = true;
+    r.redraw = Redraw::Partial;
+    return r;
+  }
   const Item item = static_cast<Item>(state.item);
+  if (item == Item::WifiSetup) {
+    state.screen = Screen::WifiSetup;
+    r.open_portal = true;
+    r.redraw = Redraw::Partial;
+    return r;
+  }
   if (item == Item::Exit) {
     state.screen = Screen::Home;
-    r.redraw = Redraw::Fast;
+    r.redraw = Redraw::Partial;
     return r;
   }
   r.redraw = change(item, state.settings);
@@ -117,6 +129,8 @@ const char *item_name(Item item) {
     return "Theme";
   case Item::Layout:
     return "Layout";
+  case Item::WifiSetup:
+    return "WiFi setup";
   default:
     return "";
   }
@@ -141,6 +155,8 @@ const char *item_value(Item item, const Settings &s) {
     return s.dark ? "Dark" : "Light";
   case Item::Layout:
     return s.minimal ? "Minimal" : "Full";
+  case Item::WifiSetup:
+    return "Open";
   default:
     return "";
   }
@@ -205,6 +221,46 @@ void sensor_status(char *out, size_t len, const Readings &r) {
       snprintf(out + used, len - used, ", %s", s.name);
     }
   }
+}
+
+int clock_tick_step(int span_idx) {
+  constexpr int kSteps[kSpanCount] = {15 * 60, 6 * 3600, 86400};
+  return kSteps[span_idx >= 0 && span_idx < kSpanCount ? span_idx : 0];
+}
+
+int clock_ticks(int64_t now_local, int span_s, int step_s, int64_t *out, int max) {
+  const int64_t start = now_local - span_s;
+  int64_t t = (start / step_s + 1) * step_s; // first multiple after start
+  int n = 0;
+  for (; t <= now_local && n < max; t += step_s) {
+    out[n++] = t;
+  }
+  return n;
+}
+
+void clock_tick_label(char *out, size_t len, int64_t tick_local, int step_s) {
+  constexpr int64_t kDay = 86400;
+  if (step_s < kDay) {
+    const int64_t s = ((tick_local % kDay) + kDay) % kDay;
+    snprintf(out, len, "%02d:%02d", static_cast<int>(s / 3600), static_cast<int>(s / 60 % 60));
+    return;
+  }
+  static constexpr const char *kDays[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  const int64_t day = tick_local >= 0 ? tick_local / kDay : (tick_local - kDay + 1) / kDay;
+  snprintf(out, len, "%s", kDays[((day + 4) % 7 + 7) % 7]); // 1970-01-01 was a Thursday
+}
+
+int utc_offset_s(int64_t utc, int local_hour, int local_min, int local_sec) {
+  constexpr int kDay = 86400;
+  const int local = local_hour * 3600 + local_min * 60 + local_sec;
+  const int utc_of_day = static_cast<int>(((utc % kDay) + kDay) % kDay);
+  int offset = local - utc_of_day;
+  if (offset > 14 * 3600) {
+    offset -= kDay;
+  } else if (offset < -12 * 3600) {
+    offset += kDay;
+  }
+  return offset;
 }
 
 void format_temp(char *out, size_t len, float temp) {

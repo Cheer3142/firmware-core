@@ -12,7 +12,9 @@ set(COMPONENTS
     airgradient-common
     airgradient-config
     airgradient-gpio
+    airgradient-http-server
     airgradient-ota
+    airgradient-provisioning
     airgradient-sensors
     airgradient-serial
     airgradient-watchdog
