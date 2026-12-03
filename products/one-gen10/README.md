@@ -6,6 +6,16 @@ frontlight, the pad LEDs, WiFi (saved networks, setup over a hotspot or BLE),
 the AirGradient cloud, firmware updates (OTA) and a clock for the plots. There
 is no LED bar yet.
 
+## Start-up
+
+Before Home opens, the screen names each step as it runs, as on gen 9:
+Starting sensors (and the sensors that give no reading, if any), Connecting
+to WiFi then WiFi connected with the SSID or No WiFi (Offline mode instead
+when WiFi is off), and Warming up until the CO2, PM and temperature /
+humidity sensors that were found give readings. Home then opens with data.
+Pads pressed meanwhile are dropped. Waits and timeouts are in
+[`main/board_config.h`](main/board_config.h).
+
 ## Network
 
 [`main/network.cpp`](main/network.cpp) runs one task:

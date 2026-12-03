@@ -1056,7 +1056,94 @@ bool data_due() {
   return esp_timer_get_time() - s_last_data_us >= interval_us;
 }
 
+// Start-up page: the product name and firmware version at the top, the step
+// in progress in the middle, the serial number at the bottom.
+void draw_boot(const char *line1, const char *line2) {
+  u8g2_ClearBuffer(g());
+  u8g2_SetDrawColor(g(), 1);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  text(M, kTitleBase, "AirGradient ONE");
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_right(W - M, kTitleBase - 2, esp_app_get_description()->version);
+  box(M, kRuleY, W - 2 * M, 4);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  text_centre(W / 2, 62, line1);
+  u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+  text_centre(W / 2, 82, line2);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  char sn[24];
+  snprintf(sn, sizeof(sn), "S/N %s", s_serial);
+  text(M, 116, sn);
+}
+
+void show_boot(const char *line1, const char *line2, epaper::Refresh mode) {
+  draw_boot(line1, line2);
+  epaper::show(mode, s_state.settings.dark);
+  ESP_LOGI(TAG, "start-up: %s %s", line1, line2);
+}
+
+// True once every CO2, PM and temperature / humidity sensor that was found
+// gives a reading.
+bool readings_ready(const Readings &r) {
+  return r.seq > 0 && (!r.co2_present || r.co2_ok) && (!r.pm_present || r.pm_ok) &&
+         (!r.th_present || r.th_ok);
+}
+
+// Waits up to timeout_ms for done(), checking every 200 ms.
+template <typename Done> bool wait_for(uint32_t timeout_ms, Done done) {
+  const int64_t end = esp_timer_get_time() + static_cast<int64_t>(timeout_ms) * 1000;
+  while (!done()) {
+    if (esp_timer_get_time() >= end) {
+      return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(200));
+  }
+  return true;
+}
+
+// Start-up steps, as on gen 9: each step is on screen while it runs, and Home
+// opens once the sensors give readings. Pads pressed meanwhile are dropped.
+void boot_sequence() {
+  show_boot("Starting sensors...", "", epaper::Refresh::Full);
+  wait_for(board::kBootSensorsMs, [] { return readings_get().seq > 0; });
+  char sensors[48];
+  ui_model::sensor_status(sensors, sizeof(sensors), readings_get());
+  if (std::strcmp(sensors, "All OK") != 0) {
+    show_boot("Sensors", sensors, epaper::Refresh::Partial);
+    vTaskDelay(pdMS_TO_TICKS(board::kBootMessageMs));
+  }
+
+  if (s_state.settings.offline) {
+    show_boot("Offline mode", "WiFi is off", epaper::Refresh::Partial);
+    vTaskDelay(pdMS_TO_TICKS(board::kBootMessageMs));
+  } else {
+    show_boot("Connecting to WiFi...", "", epaper::Refresh::Partial);
+    wait_for(board::kWifiConnectTimeoutMs + 2000,
+             [] { return network_status().state != NetState::Starting; });
+    char ssid[33] = "";
+    if (wifi_sta_ssid(ssid, sizeof(ssid))) {
+      show_boot("WiFi connected", ssid, epaper::Refresh::Partial);
+    } else {
+      show_boot("No WiFi", "Set it up in Settings > WiFi setup", epaper::Refresh::Partial);
+    }
+    vTaskDelay(pdMS_TO_TICKS(board::kBootMessageMs));
+  }
+
+  show_boot("Warming up...", "", epaper::Refresh::Partial);
+  const int64_t warm_start = esp_timer_get_time();
+  wait_for(board::kBootWarmUpMs, [] { return readings_ready(readings_get()); });
+  const int64_t shown_ms = (esp_timer_get_time() - warm_start) / 1000;
+  if (shown_ms < board::kBootMessageMs) {
+    vTaskDelay(pdMS_TO_TICKS(board::kBootMessageMs - shown_ms));
+  }
+
+  Pad pad;
+  while (s_pads != nullptr && xQueueReceive(s_pads, &pad, 0) == pdTRUE) {
+  }
+}
+
 void ui_task(void *) {
+  boot_sequence();
   render(Redraw::Full);
   ESP_LOGI(TAG, "plot data %u B, free heap %u B, largest block %u B",
            static_cast<unsigned>(sizeof(s_trends)), static_cast<unsigned>(esp_get_free_heap_size()),

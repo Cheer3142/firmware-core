@@ -150,6 +150,7 @@ void network_task(void *) {
       was_connected = true;
       results = CloudResults{};
       next_cloud_ms = now; // report to the server as soon as WiFi is back
+      s_state = s_cloud.load() ? NetState::Connecting : NetState::CloudOff;
       if (first_ip) {
         first_ip = false;
         log_heap("WiFi up");

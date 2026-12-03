@@ -57,6 +57,10 @@ inline constexpr uint32_t kWifiConnectTimeoutMs = 30000;
 inline constexpr uint32_t kWifiReconnectMs = 30000; // new attempt while offline
 inline constexpr const char *kOtaDomain = "hw.airgradient.com";
 inline constexpr uint32_t kCloudIntervalMs = 60 * 1000; // config fetch and upload
+// Start-up pages: wait for sensor detection, show a message, wait for readings.
+inline constexpr uint32_t kBootSensorsMs = 10 * 1000;
+inline constexpr uint32_t kBootMessageMs = 2000;
+inline constexpr uint32_t kBootWarmUpMs = 60 * 1000;
 inline constexpr uint32_t kOtaCheckIntervalMs = 60 * 60 * 1000; // once an hour
 inline constexpr uint32_t kPortalTimeoutMs = 5 * 60 * 1000;      // WiFi setup hotspot
 inline constexpr uint32_t kPortalJoinTimeoutMs = 20 * 1000;      // one join from the hotspot
