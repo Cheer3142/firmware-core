@@ -16,8 +16,6 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # integer formats, so print int64_t values through a 32-bit type.
 CONFIG_LIBC_NEWLIB_NANO_FORMAT=y
 
-# Warnings and errors only; info and debug logs are left out of the image.
-CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=4096
 
 # An image staged by OTA boots in PENDING_VERIFY and is rolled back unless it

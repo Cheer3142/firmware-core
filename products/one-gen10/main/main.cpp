@@ -47,7 +47,16 @@ i2c_master_bus_handle_t open_i2c() {
 extern "C" void app_main() {
   ext_watchdog_start();
   ESP_LOGI(TAG, "version=%s", esp_app_get_description()->version);
-  ESP_LOGI(TAG, "nvs=%s", esp_err_to_name(nvs_flash_init()));
+  // Called outside any log macro: an ESP_LOGI argument is not evaluated
+  // when the build leaves INFO logs out.
+  esp_err_t nvs = nvs_flash_init();
+  if (nvs == ESP_ERR_NVS_NO_FREE_PAGES || nvs == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    nvs_flash_erase();
+    nvs = nvs_flash_init();
+  }
+  if (nvs != ESP_OK) {
+    ESP_LOGE(TAG, "NVS init failed: %s, settings not kept", esp_err_to_name(nvs));
+  }
   frontlight_init();
   led_bar_init();
 
