@@ -60,7 +60,7 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 
 ## Screens and pads
 
-- **Home:** eight views; left and right step through them and wrap around,
+- **Home:** nine views; left and right step through them and wrap around,
   middle opens Settings. Every view starts with the same top row: the
   connection icons, marks for the current view and a status text over a
   full-width rule. A missing sensor shows
@@ -72,6 +72,19 @@ Pins are in [`main/board_config.h`](main/board_config.h).
     thin rule, then temperature,
     humidity (drop icon) and pressure with units only, and VOC over NOx in
     small type at the right.
+  - **GO IAQS Score:** the [GO IAQS Score](https://goaqs.org/) from PM2.5
+    and CO2, 10 (best) to 0, with `/10`, the letter (A, B or Z) in a black box
+    and the category (Good, Moderate, Unhealthy). Below: the 0 to 10 scale
+    with the current score filled and the band names, then the dominant
+    pollutant(s) and the PM2.5 and CO2 sub-scores.
+    With Layout set to Minimal: the score at 58 px; at the right the category
+    in capitals with its letter (`MODERATE (B)`). Below: a bar of the three
+    bands (Good outlined, Moderate filled, Unhealthy hatched) with a pointer at
+    the score, then the dominant pollutant(s) as `Main cause`.
+    Each sub-score maps the rounded concentration linearly within its band
+    (PM2.5 0-10, 11-25, 26-100 µg/m³; CO2 450-800, 801-1400, 1401-5000 ppm).
+    The score is the worst sub-score, one lower when both are equal and 7 or
+    less.
   - **CO2** and **PM2.5:** name and unit at the left, the figure beside them
     in the largest size that fits, and the level name in a black foot band,
     centred under the figure.
@@ -90,6 +103,11 @@ Pins are in [`main/board_config.h`](main/board_config.h).
     `-45 min`, ...). Every span keeps 180 points (one per 20 s, 8 min or
     56 min) for all four readings at once, 11,136 B of RAM
     ([`main/trend.h`](main/trend.h)). A restart clears them.
+    With Layout set to Minimal: no frame, grid or axis figures. The name and
+    span (`last 24 h`) at the top left, the current value at the top right, a
+    3 px line with its highest and lowest points marked and labelled, a dashed
+    line at the GO IAQS Good limit (CO2 800 ppm, PM2.5 10 µg/m³) when it falls
+    inside the plotted range, and only the span start and `now` below.
   - **System:** S/N (WiFi MAC), model, firmware version, uptime, last reset
     reason, sensors (`All OK`, or `Check` and each sensor missing or not
     reading) and the network connection (SSID, or Offline).

@@ -8,6 +8,7 @@
 #include "ui.h"
 
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -613,6 +614,111 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
   }
 }
 
+// Minimal layout of a trend: no frame, grid or axis figures. The name and the
+// span at the top left, the current value and unit at the top right, a 3 px
+// line with its highest and lowest points marked and labelled, a dashed line
+// at `limit` (the GO IAQS Good limit; NAN for none) when it falls inside the
+// plotted range, and only the span start and "now" under the plot.
+void draw_trend_minimal(const char *label, const char *unit, const char *current, const Trend &t,
+                        float step, float limit, bool temperature = false, float scale = 1.0f,
+                        float offset = 0.0f) {
+  home_header();
+  constexpr int kNameBase = kHomeTop + 18;
+  constexpr const char *kSpanNames[kSpanCount] = {"last hour", "last 24 h", "last 7 days"};
+  const int span = s_state.settings.span_idx % kSpanCount;
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  text(M, kNameBase, label);
+  const int label_w = text_w(label);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text(M + label_w + 5, kNameBase, kSpanNames[span]);
+  u8g2_SetFont(g(), u8g2_font_logisoso24_tr);
+  const int current_w = text_w(current);
+  text_right(W - M, kNameBase + 6, current);
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  text_right(W - M - current_w - 4, kNameBase + 6, unit);
+
+  constexpr int kX0 = M + 2;
+  constexpr int kX1 = W - M - 3;
+  constexpr int kY0 = kNameBase + 18;
+  constexpr int kY1 = 106;
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text(kX0, H - 2, kSpanAxes[span].labels[0]);
+  text_right(kX1, H - 2, "now");
+
+  float lo = 0;
+  float hi = 0;
+  if (!t.range(lo, hi)) {
+    u8g2_SetFont(g(), u8g2_font_helvB12_tf);
+    text_centre(W / 2, (kY0 + kY1) / 2 + 5, "Collecting data");
+    return;
+  }
+  lo = lo * scale + offset;
+  hi = hi * scale + offset;
+  float axis_lo = 0;
+  float axis_hi = 0;
+  trend_axis(lo, hi, step, axis_lo, axis_hi);
+  const float x_step = static_cast<float>(kX1 - kX0) / (Trend::kPoints - 1);
+  const float y_scale = static_cast<float>(kY1 - kY0) / (axis_hi - axis_lo);
+  auto y_of = [&](float v) { return kY1 - static_cast<int>((v - axis_lo) * y_scale + 0.5f); };
+
+  if (!std::isnan(limit) && limit > axis_lo && limit < axis_hi) {
+    const int y = y_of(limit);
+    for (int x = kX0; x <= kX1; x += 6) {
+      u8g2_DrawHLine(g(), x, y, 3);
+    }
+    char lim[12];
+    format_plot_value(lim, sizeof(lim), limit, temperature);
+    text(kX0, y - 2, lim);
+  }
+
+  const int n = t.size();
+  bool have_prev = false;
+  int px = 0, py = 0;
+  int max_x = -1, max_y = 0, min_x = -1, min_y = 0;
+  float max_v = 0, min_v = 0;
+  for (int i = 0; i < n; ++i) {
+    float v;
+    if (!t.at(i, v)) {
+      have_prev = false;
+      continue;
+    }
+    v = v * scale + offset;
+    const int x = kX1 - static_cast<int>((n - 1 - i) * x_step + 0.5f);
+    const int y = y_of(v);
+    if (have_prev) {
+      for (int d = -1; d <= 1; ++d) {
+        u8g2_DrawLine(g(), px, py + d, x, y + d);
+      }
+    } else {
+      box(x - 1, y - 1, 3, 3);
+    }
+    if (max_x < 0 || v > max_v) {
+      max_v = v, max_x = x, max_y = y;
+    }
+    if (min_x < 0 || v < min_v) {
+      min_v = v, min_x = x, min_y = y;
+    }
+    have_prev = true;
+    px = x;
+    py = y;
+  }
+  if (max_x < 0 || max_v - min_v < step / 2) {
+    return; // flat line: the current value says it all
+  }
+  auto mark = [&](int x, int y, float v, bool above) {
+    u8g2_DrawDisc(g(), x, y, 3, U8G2_DRAW_ALL);
+    char s[12];
+    format_plot_value(s, sizeof(s), v, temperature);
+    const int w = text_w(s);
+    int lx = x - w / 2;
+    lx = lx < kX0 ? kX0 : (lx + w > kX1 ? kX1 - w : lx);
+    const int base = above ? (y - 6 < kY0 ? y + 13 : y - 6) : (y + 13 > 112 ? y - 6 : y + 13);
+    text(lx, base, s);
+  };
+  mark(max_x, max_y, max_v, true);
+  mark(min_x, min_y, min_v, false);
+}
+
 void format_uptime(char *out, size_t len) {
   // 32-bit minutes: the printf in ROM has no 64-bit formats.
   const long min = static_cast<long>(esp_timer_get_time() / 60000000);
@@ -827,9 +933,208 @@ void draw_system(const Readings &r) {
   }
 }
 
+// GO IAQS Score, Full layout: the score with "/10" at the left; the letter in
+// a filled box and the category name at the right. Below, the 0-10 scale (10
+// at the left) with the current score filled and the band names under it,
+// then the dominant pollutant(s) and the PM2.5 and CO2 sub-scores.
+void draw_score_full(const Readings &r) {
+  home_header();
+  const int subs[2] = {r.pm_ok ? ui_model::goiaqs_pm25(r.pm25) : -1,
+                       r.co2_ok ? ui_model::goiaqs_co2(r.co2) : -1};
+  const int score = ui_model::goiaqs_score(subs, 2);
+
+  constexpr int kNumBase = 58;
+  char v[12] = "-";
+  if (score >= 0) {
+    snprintf(v, sizeof(v), "%d", score);
+  }
+  u8g2_SetFont(g(), u8g2_font_logisoso38_tn);
+  text(M, kNumBase, v);
+  const int num_w = text_w(v);
+  u8g2_SetFont(g(), u8g2_font_helvB10_tr);
+  text(M + num_w + 4, kNumBase, "/10");
+
+  constexpr int kRightX = 104;
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  text(kRightX, 28, "GO IAQS SCORE");
+  if (score >= 0) {
+    constexpr int kLetterBox = 22;
+    box(kRightX, 34, kLetterBox, kLetterBox);
+    u8g2_SetDrawColor(g(), 0);
+    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    const char letter[2] = {ui_model::goiaqs_letter(score), '\0'};
+    text_centre(kRightX + kLetterBox / 2, 34 + 18, letter);
+    u8g2_SetDrawColor(g(), 1);
+    char upper[16];
+    const char *cat = ui_model::goiaqs_category(score);
+    int i = 0;
+    for (; cat[i] != '\0' && i < static_cast<int>(sizeof(upper)) - 1; ++i) {
+      upper[i] = (cat[i] >= 'a' && cat[i] <= 'z') ? static_cast<char>(cat[i] - 32) : cat[i];
+    }
+    upper[i] = '\0';
+    text(kRightX + kLetterBox + 6, 52, upper);
+  } else {
+    u8g2_SetFont(g(), u8g2_font_helvB10_tr);
+    text(kRightX, 52, "Waiting for data");
+  }
+
+  // Scale: 11 cells, 10 at the left; a wider gap between the bands.
+  constexpr int kCellY = 66;
+  constexpr int kCellH = 15;
+  constexpr int kGap = 2;
+  constexpr int kBandGap = 6;
+  constexpr int kCellW = (W - 2 * M - 8 * kGap - 2 * kBandGap) / 11;
+  constexpr int kScaleW = 11 * kCellW + 8 * kGap + 2 * kBandGap;
+  int x = (W - kScaleW) / 2;
+  int band_x[3] = {};
+  int band_end[3] = {};
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  for (int s = 10; s >= 0; --s) {
+    const int band = s >= 8 ? 0 : s >= 4 ? 1 : 2;
+    if (s == 10 || s == 7 || s == 3) {
+      band_x[band] = x;
+    }
+    char n[4];
+    snprintf(n, sizeof(n), "%d", s);
+    if (s == score) {
+      box(x, kCellY, kCellW, kCellH);
+      u8g2_SetDrawColor(g(), 0);
+      text_centre(x + kCellW / 2, kCellY + 11, n);
+      u8g2_SetDrawColor(g(), 1);
+    } else {
+      u8g2_DrawFrame(g(), x, kCellY, kCellW, kCellH);
+      text_centre(x + kCellW / 2, kCellY + 11, n);
+    }
+    x += kCellW;
+    band_end[band] = x;
+    x += (s == 8 || s == 4) ? kBandGap : kGap;
+  }
+  const char *band_names[3] = {"GOOD", "MODERATE", "UNHEALTHY"};
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  for (int b = 0; b < 3; ++b) {
+    text_centre((band_x[b] + band_end[b]) / 2, kCellY + kCellH + 10, band_names[b]);
+  }
+
+  box(M, 101, W - 2 * M, 1);
+  char dom[32] = "Dominant: -";
+  if (score >= 0) {
+    const bool pm_dom = subs[0] >= 0 && (subs[1] < 0 || subs[0] <= subs[1]);
+    const bool co2_dom = subs[1] >= 0 && (subs[0] < 0 || subs[1] <= subs[0]);
+    snprintf(dom, sizeof(dom), "Dominant: %s%s%s", pm_dom ? "PM2.5" : "",
+             pm_dom && co2_dom ? ", " : "", co2_dom ? "CO2" : "");
+  }
+  char pm[12] = "-", co2[12] = "-";
+  if (subs[0] >= 0) {
+    snprintf(pm, sizeof(pm), "%d", subs[0]);
+  }
+  if (subs[1] >= 0) {
+    snprintf(co2, sizeof(co2), "%d", subs[1]);
+  }
+  char parts[40];
+  snprintf(parts, sizeof(parts), "PM2.5 %s   CO2 %s", pm, co2);
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  text(M, 116, dom);
+  text_right(W - M, 116, parts);
+}
+
+// GO IAQS Score, Minimal layout: the score (58 px) with "/10" at the left; at the right the
+// title and the category in capitals with its letter, e.g. "MODERATE (B)".
+// Below, a bar of the
+// three bands (Good outlined, Moderate filled, Unhealthy hatched) with a
+// pointer at the score and the band names, then the dominant pollutant(s).
+void draw_score_minimal(const Readings &r) {
+  home_header();
+  const int subs[2] = {r.pm_ok ? ui_model::goiaqs_pm25(r.pm25) : -1,
+                       r.co2_ok ? ui_model::goiaqs_co2(r.co2) : -1};
+  const int score = ui_model::goiaqs_score(subs, 2);
+
+  constexpr int kNumBase = 76;
+  char v[12] = "-";
+  if (score >= 0) {
+    snprintf(v, sizeof(v), "%d", score);
+  }
+  u8g2_SetFont(g(), u8g2_font_logisoso58_tn);
+  text(M, kNumBase, v);
+  const int num_w = text_w(v);
+  u8g2_SetFont(g(), u8g2_font_helvB10_tr);
+  text(M + num_w + 4, kNumBase, "/10");
+
+  constexpr int kRightX = 100;
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  text(kRightX, 30, "GO IAQS SCORE");
+  if (score >= 0) {
+    char upper[24];
+    const char *cat = ui_model::goiaqs_category(score);
+    int i = 0;
+    for (; cat[i] != '\0' && i < 16; ++i) {
+      upper[i] = (cat[i] >= 'a' && cat[i] <= 'z') ? static_cast<char>(cat[i] - 32) : cat[i];
+    }
+    snprintf(upper + i, sizeof(upper) - i, " (%c)", ui_model::goiaqs_letter(score));
+    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    text(kRightX, 56, upper);
+  } else {
+    u8g2_SetFont(g(), u8g2_font_helvB10_tr);
+    text(kRightX, 52, "Waiting for data");
+  }
+
+  // Band bar: one unit per score value (Good 3, Moderate 4, Unhealthy 4),
+  // 10 at the left, 4 px between the bands.
+  constexpr int kBarY = 86;
+  constexpr int kBarH = 8;
+  constexpr int kBandGap = 4;
+  constexpr int kBarX = M;
+  constexpr int kUnit = (W - 2 * M - 2 * kBandGap) / 11;
+  constexpr int kCounts[3] = {3, 4, 4};
+  const char *names[3] = {"Good", "Moderate", "Unhealthy"};
+  int x = kBarX;
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  for (int b = 0; b < 3; ++b) {
+    const int w = kCounts[b] * kUnit;
+    if (b == 0) {
+      u8g2_DrawFrame(g(), x, kBarY, w, kBarH);
+    } else if (b == 1) {
+      box(x, kBarY, w, kBarH);
+    } else {
+      u8g2_DrawFrame(g(), x, kBarY, w, kBarH);
+      for (int yy = kBarY + 1; yy < kBarY + kBarH - 1; ++yy) {
+        for (int xx = x + 1; xx < x + w - 1; ++xx) {
+          if ((xx + yy) % 4 == 0) { // diagonal hatch
+            u8g2_DrawPixel(g(), xx, yy);
+          }
+        }
+      }
+    }
+    text_centre(x + w / 2, kBarY + kBarH + 10, names[b]);
+    x += w + kBandGap;
+  }
+  if (score >= 0) {
+    const int pos = 10 - score; // units from the left
+    const int band = score >= 8 ? 0 : score >= 4 ? 1 : 2;
+    const int px = kBarX + pos * kUnit + band * kBandGap + kUnit / 2;
+    u8g2_DrawTriangle(g(), px - 5, kBarY - 7, px + 6, kBarY - 7, px, kBarY - 1);
+  }
+
+  char dom[40] = "Main cause: -";
+  if (score >= 0) {
+    const bool pm_dom = subs[0] >= 0 && (subs[1] < 0 || subs[0] <= subs[1]);
+    const bool co2_dom = subs[1] >= 0 && (subs[0] < 0 || subs[1] <= subs[0]);
+    snprintf(dom, sizeof(dom), "Main cause: %s%s%s", pm_dom ? "PM2.5" : "",
+             pm_dom && co2_dom ? " and " : "", co2_dom ? "CO2" : "");
+  }
+  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+  text(M, 118, dom);
+}
+
 void draw_home(const Readings &r) {
   const int span = s_state.settings.span_idx % kSpanCount;
   switch (s_state.view) {
+  case ui_model::View::Score:
+    if (s_state.settings.minimal) {
+      draw_score_minimal(r);
+    } else {
+      draw_score_full(r);
+    }
+    break;
   case ui_model::View::Co2: {
     set_figure_rect(0, 0, kHomeTop, W, H - kHomeTop);
     const int step = r.co2_ok ? ui_model::co2_step(r.co2) : 0;
@@ -856,7 +1161,11 @@ void draw_home(const Readings &r) {
     if (r.co2_ok) {
       snprintf(cur, sizeof(cur), "%d", r.co2);
     }
-    draw_trend("CO2", "CO2", "ppm", cur, s_trends[kCo2][span], 100);
+    if (s_state.settings.minimal) {
+      draw_trend_minimal("CO2", "ppm", cur, s_trends[kCo2][span], 100, 800);
+    } else {
+      draw_trend("CO2", "CO2", "ppm", cur, s_trends[kCo2][span], 100);
+    }
     break;
   }
   case ui_model::View::Pm25Trend: {
@@ -864,7 +1173,11 @@ void draw_home(const Readings &r) {
     if (r.pm_ok) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.pm25 + 0.5f));
     }
-    draw_trend("PM2.5", "PM2.5", kUgm3, cur, s_trends[kPm25][span], 5);
+    if (s_state.settings.minimal) {
+      draw_trend_minimal("PM2.5", kUgm3, cur, s_trends[kPm25][span], 5, 10);
+    } else {
+      draw_trend("PM2.5", "PM2.5", kUgm3, cur, s_trends[kPm25][span], 5);
+    }
     break;
   }
   case ui_model::View::TempTrend: {
@@ -873,8 +1186,13 @@ void draw_home(const Readings &r) {
     if (r.th_ok) {
       ui_model::format_temp(cur, sizeof(cur), f ? r.temp_c * 9.0f / 5.0f + 32.0f : r.temp_c);
     }
-    draw_trend("Temperature", "Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
-               f ? 2.0f : 1.0f, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
+    if (s_state.settings.minimal) {
+      draw_trend_minimal("Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
+                         f ? 2.0f : 1.0f, NAN, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
+    } else {
+      draw_trend("Temperature", "Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
+                 f ? 2.0f : 1.0f, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
+    }
     break;
   }
   case ui_model::View::RhTrend: {
@@ -882,7 +1200,11 @@ void draw_home(const Readings &r) {
     if (r.th_ok) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.rh + 0.5f));
     }
-    draw_trend("Humidity", "RH", "%", cur, s_trends[kRh][span], 5);
+    if (s_state.settings.minimal) {
+      draw_trend_minimal("Humidity", "%", cur, s_trends[kRh][span], 5, NAN);
+    } else {
+      draw_trend("Humidity", "RH", "%", cur, s_trends[kRh][span], 5);
+    }
     break;
   }
   case ui_model::View::System:

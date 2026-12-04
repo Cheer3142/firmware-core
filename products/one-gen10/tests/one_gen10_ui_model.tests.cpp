@@ -29,6 +29,8 @@ State in_settings(Item item) {
 TEST_CASE("Home: left and right step through the views and wrap around") {
   State s;
   REQUIRE(handle(s, Input::Right).redraw == Redraw::Fast);
+  REQUIRE(s.view == View::Score);
+  handle(s, Input::Right);
   REQUIRE(s.view == View::Co2);
   handle(s, Input::Right);
   REQUIRE(s.view == View::Pm25);
@@ -653,4 +655,46 @@ TEST_CASE("Hold goes back to Home from every page") {
   REQUIRE(s.screen == Screen::Home);
   REQUIRE_FALSE(r.settings_changed);
   REQUIRE(s.settings.cloud);
+}
+
+TEST_CASE("GO IAQS sub-scores follow the white paper examples") {
+  REQUIRE(goiaqs_pm25(6.0f) == 9);
+  REQUIRE(goiaqs_pm25(12.0f) == 7);
+  REQUIRE(goiaqs_pm25(15.0f) == 6);
+  REQUIRE(goiaqs_pm25(20.0f) == 5);
+  REQUIRE(goiaqs_pm25(22.0f) == 5);
+  REQUIRE(goiaqs_pm25(25.0f) == 4);
+  REQUIRE(goiaqs_pm25(75.0f) == 1);
+  REQUIRE(goiaqs_pm25(80.0f) == 1);
+  REQUIRE(goiaqs_pm25(0.0f) == 10);
+  REQUIRE(goiaqs_pm25(250.0f) == 0);
+  REQUIRE(goiaqs_co2(420) == 10);
+  REQUIRE(goiaqs_co2(500) == 10);
+  REQUIRE(goiaqs_co2(900) == 7);
+  REQUIRE(goiaqs_co2(950) == 6);
+  REQUIRE(goiaqs_co2(1000) == 6);
+  REQUIRE(goiaqs_co2(1100) == 6);
+  REQUIRE(goiaqs_co2(1200) == 5);
+  REQUIRE(goiaqs_co2(2500) == 2);
+  REQUIRE(goiaqs_co2(6000) == 0);
+}
+
+TEST_CASE("GO IAQS score: the worst sub-score, one lower when all are equal and not Good") {
+  const int worst[] = {5, 5, 5, 3};
+  REQUIRE(goiaqs_score(worst, 4) == 3);
+  const int equal[] = {7, 7, 7, 7};
+  REQUIRE(goiaqs_score(equal, 4) == 6);
+  const int simulator[] = {7, 6};
+  REQUIRE(goiaqs_score(simulator, 2) == 6);
+  const int good[] = {8, 8};
+  REQUIRE(goiaqs_score(good, 2) == 8);
+  const int one[] = {-1, 5};
+  REQUIRE(goiaqs_score(one, 2) == 5);
+  const int none[] = {-1, -1};
+  REQUIRE(goiaqs_score(none, 2) == -1);
+  REQUIRE(std::string(goiaqs_category(8)) == "Good");
+  REQUIRE(std::string(goiaqs_category(7)) == "Moderate");
+  REQUIRE(std::string(goiaqs_category(3)) == "Unhealthy");
+  REQUIRE(goiaqs_letter(4) == 'B');
+  REQUIRE(goiaqs_letter(0) == 'Z');
 }

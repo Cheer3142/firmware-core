@@ -43,6 +43,7 @@ inline constexpr int kItemCount = static_cast<int>(Item::Count);
 // Home views, in scroll order.
 enum class View : uint8_t {
   Summary,
+  Score, // GO IAQS Score
   Co2,
   Pm25,
   Co2Trend,
@@ -139,6 +140,24 @@ inline constexpr int kAlertPm25 = 2;
 // kAlertCo2 and / or kAlertPm25 for each metric that rose from grade 0 to 1 or
 // more (Unhealthy or worse), so the Home view flashes it; 0 when none did.
 int alert_update(AlertState &s, int co2_grade, int pm25_grade);
+
+// GO IAQS Score (GO AQS white paper v1.0, breakpoints from goaqs.org): an
+// integer from 10 (best) to 0 (worst). A sub-score rounds the concentration to
+// a whole number, maps it linearly within its band onto the index (Good 0-2,
+// Moderate 3-6, Unhealthy 7-10), rounds the index and subtracts it from 10.
+// Below the lowest breakpoint gives 10, above the highest 0.
+int goiaqs_pm25(float ugm3);
+int goiaqs_co2(int ppm);
+
+// Overall score from the sub-scores (-1 for a missing reading): the worst one;
+// when two or more are present, all equal and 7 or less, one lower. -1 when
+// none is present.
+int goiaqs_score(const int *subs, int n);
+
+// Category of a score: "Good" (A, 10-8), "Moderate" (B, 7-4) or "Unhealthy"
+// (Z, 3-0).
+const char *goiaqs_category(int score);
+char goiaqs_letter(int score);
 
 // LED bar, as on the gen 9 ONE: the level of the chosen metric fills LEDs from
 // the last index down (one LED per level, nine at most), and LED 0 shows a

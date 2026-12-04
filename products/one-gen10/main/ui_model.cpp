@@ -290,6 +290,67 @@ int co2_step(int ppm) {
   return kCo2Levels;
 }
 
+namespace {
+
+// One GO IAQS band: concentration range and the index range it maps onto.
+struct GoBand {
+  float c_low;
+  float c_high;
+  int i_low;
+  int i_high;
+};
+
+constexpr GoBand kGoPm25[] = {{0, 10, 0, 2}, {11, 25, 3, 6}, {26, 100, 7, 10}};
+constexpr GoBand kGoCo2[] = {{450, 800, 0, 2}, {801, 1400, 3, 6}, {1401, 5000, 7, 10}};
+
+int go_sub_score(const GoBand (&bands)[3], float value) {
+  float c = std::round(value);
+  if (c <= bands[0].c_low) {
+    return 10;
+  }
+  for (const GoBand &b : bands) {
+    if (c <= b.c_high) {
+      c = c < b.c_low ? b.c_low : c;
+      const float index =
+          (b.i_high - b.i_low) * (c - b.c_low) / (b.c_high - b.c_low) + b.i_low;
+      return 10 - static_cast<int>(std::lround(index));
+    }
+  }
+  return 0;
+}
+
+} // namespace
+
+int goiaqs_pm25(float ugm3) { return go_sub_score(kGoPm25, ugm3); }
+
+int goiaqs_co2(int ppm) { return go_sub_score(kGoCo2, static_cast<float>(ppm)); }
+
+int goiaqs_score(const int *subs, int n) {
+  int worst = -1;
+  int present = 0;
+  bool all_equal = true;
+  for (int i = 0; i < n; ++i) {
+    if (subs[i] < 0) {
+      continue;
+    }
+    if (present > 0 && subs[i] != worst) {
+      all_equal = false;
+    }
+    worst = present == 0 || subs[i] < worst ? subs[i] : worst;
+    ++present;
+  }
+  if (present >= 2 && all_equal && worst <= 7 && worst > 0) {
+    return worst - 1;
+  }
+  return worst;
+}
+
+const char *goiaqs_category(int score) {
+  return score >= 8 ? "Good" : score >= 4 ? "Moderate" : "Unhealthy";
+}
+
+char goiaqs_letter(int score) { return score >= 8 ? 'A' : score >= 4 ? 'B' : 'Z'; }
+
 int pm25_step(float ugm3) {
   for (int i = 0; i < kPm25Levels - 1; ++i) {
     if (ugm3 <= kPm25Limits[i]) {
