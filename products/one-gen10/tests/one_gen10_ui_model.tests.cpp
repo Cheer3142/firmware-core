@@ -158,12 +158,13 @@ TEST_CASE("Alert grade starts at Unhealthy") {
   REQUIRE(alert_grade(-1) == -1);
 }
 
-TEST_CASE("Alert fires when a metric enters a worse level") {
+TEST_CASE("Alert fires when a metric enters Unhealthy or worse") {
   AlertState s;
   REQUIRE(alert_update(s, 0, 0) == 0);
   REQUIRE(alert_update(s, 1, 0) == kAlertCo2); // CO2 becomes Unhealthy
   REQUIRE(alert_update(s, 1, 0) == 0);         // stays
-  REQUIRE(alert_update(s, 2, 0) == kAlertCo2); // Very unhealthy
+  REQUIRE(alert_update(s, 2, 0) == 0);         // Very unhealthy: no new alert
+  REQUIRE(alert_update(s, 3, 0) == 0);         // Hazardous: no new alert
   REQUIRE(alert_update(s, 1, 0) == 0);         // falls back
   REQUIRE(alert_update(s, 1, 1) == kAlertPm25); // PM2.5 becomes Unhealthy
   REQUIRE(alert_update(s, -1, -1) == 0);        // no readings keep the grades
@@ -331,9 +332,25 @@ TEST_CASE("LED bar items cycle mode and brightness") {
   s = in_settings(Item::LedLevel);
   REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "High") == 0);
   handle(s, Input::Middle);
-  REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Full") == 0);
+  REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Max") == 0);
   handle(s, Input::Middle);
   REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Low") == 0);
+}
+
+TEST_CASE("Alert item toggles On and Off, starting On") {
+  State s = in_settings(Item::Alert);
+  REQUIRE(std::strcmp(item_name(Item::Alert), "Alert") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Alert, s.settings), "On") == 0);
+  Result r = handle(s, Input::Middle);
+  REQUIRE(r.settings_changed);
+  REQUIRE_FALSE(s.settings.alert);
+  REQUIRE(std::strcmp(item_value(Item::Alert, s.settings), "Off") == 0);
+  handle(s, Input::Middle);
+  REQUIRE(s.settings.alert);
+}
+
+TEST_CASE("Refresh item is named Display Refresh") {
+  REQUIRE(std::strcmp(item_name(Item::Refresh), "Display Refresh") == 0);
 }
 
 TEST_CASE("Temperature keeps one decimal only while it fits the cell") {

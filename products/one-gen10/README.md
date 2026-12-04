@@ -36,8 +36,12 @@ Pads pressed meanwhile are dropped. Waits and timeouts are in
 - **While WiFi setup is open** BLE or the hotspot holds much of the heap, so
   the scheduled fetch, upload and update check wait until it closes. Only the
   check right after a network is joined runs, to send the app its status.
-- **State:** No WiFi, Server lost (last fetch or upload failed) and Not
-  registered (HTTP 400) show at the right of the Home top row.
+- **State:** two icons at the left of the Home top row, based on gen 9. The
+  link icon: WiFi, WiFi with an exclamation mark (no WiFi or no cellular),
+  signal bars (cellular) or aeroplane (offline); none while WiFi is
+  starting. Next to it a cloud while the last fetch and upload succeeded.
+  At the right a text for a state that needs attention: No WiFi, Server
+  lost, Not registered (HTTP 400), Cloud off or Offline.
 
 ## Hardware
 
@@ -57,8 +61,9 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 ## Screens and pads
 
 - **Home:** eight views; left and right step through them and wrap around,
-  middle opens Settings. Every view starts with the same top row: marks for
-  the current view over a full-width rule. A missing sensor shows
+  middle opens Settings. Every view starts with the same top row: the
+  connection icons, marks for the current view and a status text over a
+  full-width rule. A missing sensor shows
   `not found`; a reading not yet valid shows `-`.
   - **Summary:** CO2 and PM2.5 side by side under black headers (name and
     unit), then temperature, humidity, pressure, VOC and NOx in five cells.
@@ -68,7 +73,8 @@ Pins are in [`main/board_config.h`](main/board_config.h).
     humidity (drop icon) and pressure with units only, and VOC over NOx in
     small type at the right.
   - **CO2** and **PM2.5:** name and unit at the left, the figure beside them
-    in the largest size that fits, and the level name in a black foot band.
+    in the largest size that fits, and the level name in a black foot band,
+    centred under the figure.
     With Layout set to Minimal: an 80 px face for the level on the left
     instead of its name; on the right the name and unit, and the figure below
     them at 50 px (38 px for five digits). Six faces (Good to Hazardous) follow
@@ -93,11 +99,14 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   CO2 in 9 levels up to above 3000 ppm, PM2.5 in 10 levels up to above
   225.4 µg/m³; names from Good / Excellent to Hazardous
   ([`main/ui_model.cpp`](main/ui_model.cpp)).
-- **Alert:** when CO2 or PM2.5 rises into Unhealthy or a worse level, Home
-  blinks that figure (inverted and normal in turn, partial refreshes of
-  0.6 s) for 10 s, then makes a full refresh. The whole area below the top row
-  blinks on views without the figure. Staying in a level or falling back does
-  not blink; rising into it again does.
+- **Alert:** when CO2 or PM2.5 rises from below Unhealthy into Unhealthy or a
+  worse level, Home switches to the Summary view and blinks that figure
+  (inverted and normal in turn, partial refreshes of 0.6 s) for 10 s, then
+  returns to the view that was shown with a full refresh. When the other
+  metric rises during the blinking, it joins with its new value and the 10 s
+  start again. Rising further (Unhealthy to Very unhealthy), staying or falling
+  back does not blink; dropping below Unhealthy and rising again does.
+  Settings > Alert Off turns it off.
 - **LED bar:** as on gen 9. The chosen metric fills one LED per level from the
   last LED down (nine at most; green, yellow, orange, red, purple, purple and
   red in turn for Hazardous). LED 0 shows a connection problem: red for no
@@ -114,8 +123,8 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 - **Settings:** three slots; left and right scroll and wrap around, middle
   changes the centre item or leaves on Exit. A name too wide for its slot
   breaks onto two lines. Items: Exit, Frontlight (Off / Low / Med / High),
-  LED bar (CO2 / PM2.5 / Off), LED brightness (Low / Med / High / Full: 20,
-  50, 75, 100%), Temp unit, Refresh (5 s to 1 min), Plot span
+  LED bar (CO2 / PM2.5 / Off), LED brightness (Low / Med / High / Max: 20,
+  50, 75, 100%), Alert (On / Off), Temp unit, Display Refresh (5 s to 1 min), Plot span
   (1 h / 24 h / 7 d), Theme (Light / Dark), Layout (Full / Minimal; Minimal
   drops the Settings title, shows only the item name in the side slots and
   the pad legend as symbols), Connection (Online / Offline; Offline turns WiFi and

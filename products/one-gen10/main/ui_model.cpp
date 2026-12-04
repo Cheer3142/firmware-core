@@ -20,7 +20,7 @@ constexpr const char *kFrontlightNames[kFrontlightLevels] = {"Off", "Low", "Med"
 constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "1 min"};
 constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d"};
 constexpr const char *kLedModeNames[kLedModeCount] = {"Off", "CO2", "PM2.5"};
-constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High", "Full"};
+constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High", "Max"};
 
 // Upper limits of each level (inclusive), from the AirGradient LED bar
 // documentation; above the last limit is the last level.
@@ -48,6 +48,9 @@ Redraw change(Item item, Settings &s) {
     return Redraw::Partial;
   case Item::LedLevel:
     s.led_level = static_cast<uint8_t>((s.led_level + 1) % kLedLevelCount);
+    return Redraw::Partial;
+  case Item::Alert:
+    s.alert = !s.alert;
     return Redraw::Partial;
   case Item::TempUnit:
     s.fahrenheit = !s.fahrenheit;
@@ -219,10 +222,12 @@ const char *item_name(Item item) {
     return "LED bar";
   case Item::LedLevel:
     return "LED brightness";
+  case Item::Alert:
+    return "Alert";
   case Item::TempUnit:
     return "Temp unit";
   case Item::Refresh:
-    return "Refresh";
+    return "Display Refresh";
   case Item::PlotSpan:
     return "Plot span";
   case Item::Theme:
@@ -250,6 +255,8 @@ const char *item_value(Item item, const Settings &s) {
     return kLedModeNames[s.led_mode % kLedModeCount];
   case Item::LedLevel:
     return kLedLevelNames[s.led_level % kLedLevelCount];
+  case Item::Alert:
+    return s.alert ? "On" : "Off";
   case Item::TempUnit:
     return s.fahrenheit ? "\xc2\xb0"
                           "F"
@@ -316,12 +323,12 @@ int alert_grade(int face) {
 
 namespace {
 
-// Stores grade in last unless it is -1; true when it rose to 1 or more.
+// Stores grade in last unless it is -1; true when it rose from 0 to 1 or more.
 bool grade_rose(int &last, int grade) {
   if (grade < 0) {
     return false;
   }
-  const bool rose = grade >= 1 && grade > last;
+  const bool rose = grade >= 1 && last < 1;
   last = grade;
   return rose;
 }

@@ -53,8 +53,4 @@ NetworkStatus network_status();
 // Current state only; safe from any task.
 NetState network_state();
 
-// Short text for a state the user should notice ("No WiFi", "Server lost",
-// "Not registered"); nullptr for the others.
-const char *network_problem(NetState state);
-
 #endif // ONE_GEN10_NETWORK_H

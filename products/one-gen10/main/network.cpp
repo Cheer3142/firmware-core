@@ -269,16 +269,3 @@ NetworkStatus network_status() {
   s.rssi = s.connected ? s_rssi.load() : 0;
   return s;
 }
-
-const char *network_problem(NetState state) {
-  switch (state) {
-  case NetState::NoWifi:
-    return "No WiFi";
-  case NetState::ServerLost:
-    return "Server lost";
-  case NetState::NotRegistered:
-    return "Not registered";
-  default:
-    return nullptr;
-  }
-}

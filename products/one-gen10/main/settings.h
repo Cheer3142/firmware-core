@@ -22,6 +22,7 @@ struct Settings {
   bool cloud = true;       // upload to and config from the AirGradient server
   uint8_t led_mode = 1;    // LED bar: index into kLedModeCount (Off, CO2, PM2.5)
   uint8_t led_level = 2;   // LED bar brightness: index into kLedBrightness
+  bool alert = true;       // air quality alert on Home
 };
 
 // LED bar modes, in the order the Settings item cycles them.
@@ -30,7 +31,7 @@ inline constexpr uint8_t kLedModeCo2 = 1;
 inline constexpr uint8_t kLedModePm25 = 2;
 inline constexpr uint8_t kLedModeCount = 3;
 
-// LED bar brightness: Low, Med, High, Full (20, 50, 75, 100%) on the WS2812
+// LED bar brightness: Low, Med, High, Max (20, 50, 75, 100%) on the WS2812
 // 0..255 scale.
 inline constexpr uint8_t kLedLevelCount = 4;
 inline constexpr uint8_t kLedBrightness[kLedLevelCount] = {51, 128, 191, 255};

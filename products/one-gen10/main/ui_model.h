@@ -27,12 +27,13 @@ enum class Item : uint8_t {
   Frontlight,
   LedBar,
   LedLevel,
+  Alert, // blink and show Summary when CO2 or PM2.5 turns unhealthy
   TempUnit,
   Refresh,
   PlotSpan,
   Theme,
   Layout,
-  Wifi,  // offline mode (WiFi and cloud off), shown as Offline mode
+  Wifi,  // offline mode (WiFi and cloud off), shown as Connection
   Cloud, // AirGradient server connection
   WifiSetup,
   Count
@@ -135,8 +136,8 @@ inline constexpr int kAlertCo2 = 1;
 inline constexpr int kAlertPm25 = 2;
 
 // Records the current grades; -1 (no reading) keeps the last one. Returns
-// kAlertCo2 and / or kAlertPm25 for each metric that rose to a higher grade of
-// 1 or more, so the Home view flashes it; 0 when none did.
+// kAlertCo2 and / or kAlertPm25 for each metric that rose from grade 0 to 1 or
+// more (Unhealthy or worse), so the Home view flashes it; 0 when none did.
 int alert_update(AlertState &s, int co2_grade, int pm25_grade);
 
 // LED bar, as on the gen 9 ONE: the level of the chosen metric fills LEDs from

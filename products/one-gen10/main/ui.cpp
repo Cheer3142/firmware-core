@@ -62,7 +62,18 @@ ui_model::State s_state;
 uint32_t s_shown_seq = 0;
 PortalState s_portal_shown = PortalState::Off;
 bool s_switching_shown = false;
-const char *s_problem_shown = nullptr; // network problem in the Home header
+// Connection shown in the Home header.
+struct NetShown {
+  NetState state = NetState::Starting;
+  bool cellular = false;
+  bool operator!=(const NetShown &o) const { return state != o.state || cellular != o.cellular; }
+};
+NetShown s_net_shown;
+
+NetShown net_shown_now() {
+  const NetworkStatus net = network_status();
+  return {net.state, net.kind == NetworkStatus::Kind::Cellular};
+}
 ui_model::AlertState s_alert;                   // CO2 / PM2.5 alert grades last drawn
 constexpr int64_t kAlertFlashUs = 10 * 1000000; // figure flashing after a rise
 constexpr int64_t kAlertBlinkUs = 600 * 1000;   // time per inverted or normal phase
@@ -132,14 +143,81 @@ void view_marks(int top) {
 
 constexpr int kHomeTop = 15; // first row below the rule
 
-// Top row of a Home view: the view marks, a network problem ("No WiFi", ...)
-// at the right, and a full-width rule.
+// Connection icons for the Home top row, as on gen 9 (XBM, 14 px wide).
+constexpr int kNetIconW = 14;
+// WiFi and server reached, 14x11.
+constexpr uint8_t kWifiBits[] = {
+    0xf8, 0x07, 0x1e, 0x1e, 0x07, 0x38, 0xf1, 0x23, 0x1c, 0x0e, 0x0c,
+    0x0c, 0xe0, 0x01, 0x10, 0x02, 0x00, 0x00, 0xc0, 0x00, 0xc0, 0x00,
+};
+// No WiFi, 14x11.
+constexpr uint8_t kWifiIssueBits[] = {
+    0xd8, 0x06, 0xde, 0x1e, 0xc7, 0x38, 0xd1, 0x22, 0xdc, 0x0e, 0xcc,
+    0x0c, 0xc0, 0x00, 0xd0, 0x02, 0x00, 0x00, 0xc0, 0x00, 0xc0, 0x00,
+};
+// Cloud reached, 14x11.
+constexpr uint8_t kCloudBits[] = {
+    0x70, 0x00, 0x88, 0x00, 0x04, 0x01, 0x04, 0x0f, 0x02, 0x10, 0x01,
+    0x20, 0x01, 0x20, 0x01, 0x20, 0x02, 0x10, 0xfc, 0x0f, 0x00, 0x00,
+};
+// Offline mode (aeroplane), 14x10.
+constexpr uint8_t kOfflineBits[] = {
+    0x10, 0x00, 0x30, 0x00, 0x62, 0x00, 0xe6, 0x00, 0xfe, 0x1f,
+    0xfe, 0x1f, 0xe6, 0x00, 0x62, 0x00, 0x30, 0x00, 0x10, 0x00,
+};
+// Cellular connection working (signal bars), 14x11.
+constexpr uint8_t kCellularBits[] = {
+    0x00, 0x30, 0x00, 0x30, 0x00, 0x30, 0x00, 0x33, 0x00, 0x33, 0x00,
+    0x33, 0x30, 0x33, 0x30, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33,
+};
+
+// Text at the right of the Home top row for a state that needs attention;
+// nullptr for the others.
+const char *net_status_text(NetState state) {
+  switch (state) {
+  case NetState::NoWifi:
+    return "No WiFi";
+  case NetState::ServerLost:
+    return "Server lost";
+  case NetState::NotRegistered:
+    return "Not registered";
+  case NetState::CloudOff:
+    return "Cloud off";
+  case NetState::Offline:
+    return "Offline";
+  default:
+    return nullptr;
+  }
+}
+
+// Top row of a Home view: the link icon (WiFi, cellular or offline) and the
+// cloud icon at the left, the view marks, a status text at the right, and a
+// full-width rule.
 void home_header() {
   view_marks(2);
   box(0, kHomeTop - 2, W, 2);
-  if (s_problem_shown != nullptr) {
+  const NetState state = s_net_shown.state;
+  const bool cellular = s_net_shown.cellular;
+  const uint8_t *link = nullptr;
+  int link_h = 11;
+  if (state == NetState::Offline) {
+    link = kOfflineBits;
+    link_h = 10;
+  } else if (state == NetState::NoWifi) {
+    link = kWifiIssueBits; // no WiFi, or no cellular
+  } else if (state != NetState::Starting) {
+    link = cellular ? kCellularBits : kWifiBits;
+  }
+  if (link != nullptr) {
+    u8g2_DrawXBM(g(), M, 1, kNetIconW, link_h, link);
+  }
+  if (state == NetState::Ok) {
+    u8g2_DrawXBM(g(), M + kNetIconW + 4, 1, kNetIconW, 11, kCloudBits);
+  }
+  const char *status = net_status_text(state);
+  if (status != nullptr) {
     u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-    text_right(W - M, 10, s_problem_shown);
+    text_right(W - M, 10, status);
   }
 }
 
@@ -248,7 +326,7 @@ void draw_summary(const Readings &r) {
 
 // One reading, large enough to read across the room: name (Logisoso) and unit
 // at the left, the figure beside them in the largest size that fits, the
-// level name in a foot band.
+// level name in a foot band, centred under the figure.
 // Minimal glance: the level's face on the left in place of the level name;
 // on the right the name and unit, and the figure below them at 50 px.
 void draw_glance_minimal(const char *label, const char *unit, bool present, bool ok, int value,
@@ -297,11 +375,11 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
 
   constexpr int kFootY = 99;
   constexpr int kValueBase = 92;
-  constexpr int kLabelBase = 54; // name top level with the top of a 62 px figure
+  constexpr int kLabelBase = 58; // name top level with the top of a 58 px figure
   u8g2_SetFont(g(), u8g2_font_logisoso24_tr);
   const int label_w = text_w(label);
   text(M, kLabelBase, label);
-  u8g2_SetFont(g(), u8g2_font_helvR12_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB12_tf);
   const int unit_w = text_w(unit);
   text(M, kValueBase, unit);
 
@@ -318,8 +396,7 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
   if (ok) {
     snprintf(v, sizeof(v), "%d", value);
   }
-  const uint8_t *const sizes[] = {u8g2_font_logisoso62_tn, u8g2_font_logisoso58_tn,
-                                  u8g2_font_logisoso54_tn, u8g2_font_logisoso50_tn};
+  const uint8_t *const sizes[] = {u8g2_font_logisoso58_tn, u8g2_font_logisoso50_tn};
   for (const uint8_t *font : sizes) {
     u8g2_SetFont(g(), font);
     if (text_w(v) <= area_w) {
@@ -346,7 +423,7 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
     }
     upper[i] = '\0';
     u8g2_SetFont(g(), u8g2_font_helvB12_tf);
-    text_centre(W / 2, H - 6, upper);
+    text_centre(area_cx, H - 6, upper);
   }
   u8g2_SetDrawColor(g(), 1);
 }
@@ -612,7 +689,7 @@ void draw_summary_minimal(const Readings &r) {
     const int col_w = i == 0 ? half : W - half;
     set_figure_rect(i, col_x, kNameBase + 2, col_w, kRuleY - kNameBase - 3);
     // Name and unit at the left of the column.
-    u8g2_SetFont(g(), u8g2_font_helvB10_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB10_tr);
     const int name_w = text_w(f.name);
     const int name_x = col_x + M;
     text(name_x, kNameBase, f.name);
@@ -621,7 +698,7 @@ void draw_summary_minimal(const Readings &r) {
       text(name_x + name_w + 4, kNameBase, f.unit);
     }
     if (!f.present) {
-      u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+      u8g2_SetFont(g(), u8g2_font_helvR08_tr);
       text_centre(f.cx, kFigureBase - 12, "not found");
       continue;
     }
@@ -734,10 +811,10 @@ void draw_system(const Readings &r) {
   constexpr int kRowH = 15;
   for (int i = 0; i < kRows; ++i) {
     const int base = kFirstBase + i * kRowH;
-    u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
     const int label_w = text_w(rows[i][0]);
     text(M, base, rows[i][0]);
-    u8g2_SetFont(g(), u8g2_font_helvB10_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB10_tr);
     if (text_w(rows[i][1]) > W - 2 * M - label_w - 8) {
       u8g2_SetFont(g(), u8g2_font_helvB08_tf);
     }
@@ -963,7 +1040,7 @@ int draw_qr(const AirgradientProvisioning::QrCode &qr, int right, int top) {
 
 // One answer button of the Confirm page; the chosen one is filled.
 void confirm_button(int x, int y, int w, int h, const char *label, bool chosen) {
-  u8g2_SetFont(g(), u8g2_font_helvB10_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB10_tr);
   if (chosen) {
     u8g2_DrawRBox(g(), x, y, w, h, 3);
     u8g2_SetDrawColor(g(), 0);
@@ -1022,14 +1099,11 @@ void draw_setup_choice() {
                    "App", "Hotspot", s_state.setup_hotspot, "open");
 }
 
-// Icons for the way WiFi setup is open, 10 px tall, bottom on `base`.
+// Icons for the way WiFi setup is open, 11 px tall, bottom on `base`.
 constexpr int kSetupIconW = 7;
 
-// WiFi icon from u8g2_font_siji_t_6x10, as on GO.
-void wifi_icon(int x, int base) {
-  u8g2_SetFont(g(), u8g2_font_siji_t_6x10);
-  u8g2_DrawGlyph(g(), x, base, 0xE04B);
-}
+// WiFi icon of the Home top row.
+void wifi_icon(int x, int base) { u8g2_DrawXBM(g(), x, base - 10, kNetIconW, 11, kWifiBits); }
 
 // Phone: a rounded body with a screen line at the top and a button dot.
 void phone_icon(int x, int base) {
@@ -1055,7 +1129,7 @@ void draw_wifi_setup() {
   }
   // Top right: the way that is open, with its icon; the Minimal layout keeps
   // the icon only.
-  const int icon_x = W - M - kSetupIconW;
+  const int icon_x = W - M - (hotspot ? kNetIconW : kSetupIconW);
   if (hotspot) {
     wifi_icon(icon_x, kTitleBase - 2);
   } else {
@@ -1075,7 +1149,7 @@ void draw_wifi_setup() {
     const int qr_px = qr.size() > 0 ? (qr.size() + 4) * 2 : 0;
     draw_qr(qr, W - M, kTop + (kBottom - kTop - qr_px) / 2);
 
-    u8g2_SetFont(g(), u8g2_font_helvB10_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB10_tr);
     text(M, 40, hotspot ? "Scan to join hotspot" : "Scan to get the app");
     u8g2_SetFont(g(), u8g2_font_helvR08_tr);
     if (hotspot) {
@@ -1111,7 +1185,7 @@ void draw_wifi_setup() {
     }
     u8g2_SetFont(g(), u8g2_font_helvB14_tf);
     text_centre(W / 2, 62, line1);
-    u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
     text_centre(W / 2, 82, line2);
   }
   const char *other = hotspot ? "app" : "hotspot";
@@ -1148,16 +1222,36 @@ void invert_alert_area(int mask) {
 }
 
 // Blinks the figures in mask, inverted and normal in turn with partial
-// refreshes, for kAlertFlashUs. Ends on the normal frame with a full refresh,
-// which clears the afterimages the blinking leaves.
-void flash_alert(int mask) {
+// refreshes, for kAlertFlashUs. A metric that rises meanwhile joins the
+// blinking with its new value, and the kAlertFlashUs start again. With
+// `finish`, ends on the normal frame with a full refresh, which clears the
+// afterimages the blinking leaves.
+void flash_alert(int mask, bool finish) {
   ESP_LOGI(TAG, "air quality alert: blinking%s%s", (mask & ui_model::kAlertCo2) ? " CO2" : "",
            (mask & ui_model::kAlertPm25) ? " PM2.5" : "");
   const bool dark = s_state.settings.dark;
-  const int64_t end = esp_timer_get_time() + kAlertFlashUs;
+  int64_t end = esp_timer_get_time() + kAlertFlashUs;
   bool inverted = false;
   while (esp_timer_get_time() < end) {
     const int64_t phase_start = esp_timer_get_time();
+    const Readings r = readings_get();
+    if (r.seq != s_shown_seq) {
+      const int joined = alert_rose(r) & ~mask;
+      if (joined != 0) {
+        ESP_LOGI(TAG, "air quality alert: %s joins", joined == ui_model::kAlertCo2 ? "CO2" : "PM2.5");
+        mask |= joined;
+        end = phase_start + kAlertFlashUs;
+        // Redraw with the new readings, in the current phase.
+        s_shown_seq = r.seq;
+        s_last_data_us = phase_start;
+        u8g2_ClearBuffer(g());
+        u8g2_SetDrawColor(g(), 1);
+        draw_home(r);
+        if (inverted) {
+          invert_alert_area(mask);
+        }
+      }
+    }
     invert_alert_area(mask);
     inverted = !inverted;
     if (!epaper::show(epaper::Refresh::Partial, dark)) {
@@ -1168,12 +1262,18 @@ void flash_alert(int mask) {
       vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(left_us / 1000)));
     }
   }
+  if (!finish) {
+    return;
+  }
   if (inverted) {
     invert_alert_area(mask);
   }
   epaper::show(epaper::Refresh::Full, dark);
 }
 
+// Draws the current screen. On Home, an alert (Settings > Alert On) switches
+// to the Summary view for the blinking, then returns to the view that was
+// shown with a full refresh.
 void render(Redraw redraw) {
   epaper::Refresh mode = epaper::Refresh::Partial;
   if (redraw == Redraw::Full) {
@@ -1184,14 +1284,26 @@ void render(Redraw redraw) {
   u8g2_ClearBuffer(g());
   u8g2_SetDrawColor(g(), 1);
   int flash = 0;
+  bool view_back = false;
+  const ui_model::View view = s_state.view;
   s_figure_rect[0].w = 0;
   s_figure_rect[1].w = 0;
   if (s_state.screen == ui_model::Screen::Home) {
     const Readings r = readings_get();
     s_shown_seq = r.seq;
     s_last_data_us = esp_timer_get_time();
-    s_problem_shown = network_problem(network_status().state);
+    s_net_shown = net_shown_now();
     flash = alert_rose(r);
+    if (!s_state.settings.alert) {
+      flash = 0;
+    }
+    if (flash != 0 && view != ui_model::View::Summary) {
+      s_state.view = ui_model::View::Summary;
+      view_back = true;
+      if (mode == epaper::Refresh::Partial) {
+        mode = epaper::Refresh::Fast;
+      }
+    }
     draw_home(r);
   } else if (s_state.screen == ui_model::Screen::WifiSetup) {
     draw_wifi_setup();
@@ -1204,7 +1316,11 @@ void render(Redraw redraw) {
   }
   epaper::show(mode, s_state.settings.dark);
   if (flash != 0) {
-    flash_alert(flash);
+    flash_alert(flash, !view_back);
+  }
+  if (view_back) {
+    s_state.view = view;
+    render(Redraw::Full);
   }
 }
 
@@ -1231,7 +1347,7 @@ void show_restart() {
   u8g2_SetDrawColor(g(), 1);
   u8g2_SetFont(g(), u8g2_font_helvB14_tf);
   text_centre(W / 2, 62, "Restarting...");
-  u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_centre(W / 2, 82, s_state.settings.offline ? "WiFi off" : "WiFi on");
   epaper::show(epaper::Refresh::Fast, s_state.settings.dark);
   ESP_LOGI(TAG, "offline mode %s, restarting", s_state.settings.offline ? "on" : "off");
@@ -1331,7 +1447,7 @@ void draw_boot(const char *line1, const char *line2) {
   box(M, kRuleY, W - 2 * M, 4);
   u8g2_SetFont(g(), u8g2_font_helvB14_tf);
   text_centre(W / 2, 62, line1);
-  u8g2_SetFont(g(), u8g2_font_helvR10_tr);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_centre(W / 2, 82, line2);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   char sn[24];
@@ -1497,10 +1613,9 @@ void ui_task(void *) {
     if (s_pads == nullptr) {
       vTaskDelay(pdMS_TO_TICKS(kIdleWaitMs));
     }
-    const bool problem_changed =
-        s_state.screen == ui_model::Screen::Home &&
-        network_problem(network_status().state) != s_problem_shown;
-    if (data_due() || problem_changed ||
+    const bool icon_changed = s_state.screen == ui_model::Screen::Home &&
+                              net_shown_now() != s_net_shown;
+    if (data_due() || icon_changed ||
         (s_state.screen == ui_model::Screen::WifiSetup &&
          (wifi_portal_state() != s_portal_shown ||
           wifi_portal_switching() != s_switching_shown))) {
