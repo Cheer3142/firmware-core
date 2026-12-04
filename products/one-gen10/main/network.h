@@ -50,6 +50,8 @@ bool network_take_cloud_change(bool &on);
 // Current connection. Call from one task only (the SSID is kept in a static
 // buffer).
 NetworkStatus network_status();
+// Current state only; safe from any task.
+NetState network_state();
 
 // Short text for a state the user should notice ("No WiFi", "Server lost",
 // "Not registered"); nullptr for the others.

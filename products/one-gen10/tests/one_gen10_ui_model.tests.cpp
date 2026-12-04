@@ -277,6 +277,48 @@ TEST_CASE("LED bar: off, no reading, connection problems and WiFi setup") {
   REQUIRE(led_string(in) == "RRRRRRRRRRR");
 }
 
+TEST_CASE("LED bar connection sequence follows gen 9") {
+  LedSequence seq;
+  REQUIRE(led_sequence_status(seq, LedNet::Starting, 0) == LedStatus::SetupJoining);
+  REQUIRE(led_sequence_status(seq, LedNet::Connecting, 100) == LedStatus::ServerConnecting);
+  REQUIRE(led_sequence_status(seq, LedNet::Ok, 200) == LedStatus::ServerOk);
+  REQUIRE(led_sequence_status(seq, LedNet::Ok, 200 + kLedResultMs - 1) == LedStatus::ServerOk);
+  REQUIRE(led_sequence_status(seq, LedNet::Ok, 200 + kLedResultMs) == LedStatus::None);
+
+  seq = LedSequence{};
+  REQUIRE(led_sequence_status(seq, LedNet::NoWifi, 0) == LedStatus::SetupFailed);
+  REQUIRE(led_sequence_status(seq, LedNet::NoWifi, kLedResultMs) == LedStatus::WifiLost);
+
+  seq = LedSequence{};
+  led_sequence_status(seq, LedNet::Connecting, 0);
+  REQUIRE(led_sequence_status(seq, LedNet::ServerLost, 10) == LedStatus::ServerFailed);
+  REQUIRE(led_sequence_status(seq, LedNet::ServerLost, 10 + kLedResultMs) ==
+          LedStatus::ServerLost);
+
+  seq = LedSequence{};
+  led_sequence_status(seq, LedNet::Connecting, 0);
+  REQUIRE(led_sequence_status(seq, LedNet::NotRegistered, 10) == LedStatus::Unregistered);
+  REQUIRE(led_sequence_status(seq, LedNet::NotRegistered, 10 + kLedResultMs) ==
+          LedStatus::NotRegistered);
+
+  // Losing the server later only lights LED 0.
+  REQUIRE(led_sequence_status(seq, LedNet::Ok, 20000) == LedStatus::None);
+  REQUIRE(led_sequence_status(seq, LedNet::ServerLost, 30000) == LedStatus::ServerLost);
+}
+
+TEST_CASE("LED bar running LEDs and result colours") {
+  LedInput in;
+  in.status = LedStatus::ServerConnecting;
+  in.tick = 3;
+  REQUIRE(led_string(in) == "...G.......");
+  in.status = LedStatus::ServerOk;
+  REQUIRE(led_string(in) == "GGGGGGGGGGG");
+  in.status = LedStatus::ServerFailed;
+  REQUIRE(led_string(in) == "SSSSSSSSSSS");
+  in.status = LedStatus::Unregistered;
+  REQUIRE(led_string(in) == "VVVVVVVVVVV");
+}
+
 TEST_CASE("LED bar items cycle mode and brightness") {
   State s = in_settings(Item::LedBar);
   REQUIRE(std::strcmp(item_name(Item::LedBar), "LED bar") == 0);
@@ -288,6 +330,8 @@ TEST_CASE("LED bar items cycle mode and brightness") {
 
   s = in_settings(Item::LedLevel);
   REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "High") == 0);
+  handle(s, Input::Middle);
+  REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Full") == 0);
   handle(s, Input::Middle);
   REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Low") == 0);
 }
@@ -476,17 +520,17 @@ TEST_CASE("WiFi setup opens over BLE; left / right switch, middle goes back") {
   REQUIRE(r.redraw == Redraw::Fast);
 }
 
-TEST_CASE("Offline mode turns WiFi off and asks for a restart") {
+TEST_CASE("Connection Offline turns WiFi off and asks for a restart") {
   State s = in_settings(Item::Wifi);
-  REQUIRE(std::strcmp(item_name(Item::Wifi), "Offline mode") == 0);
-  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Disable") == 0);
+  REQUIRE(std::strcmp(item_name(Item::Wifi), "Connection") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Online") == 0);
   handle(s, Input::Middle);
   handle(s, Input::Right);
   Result r = handle(s, Input::Middle);
   REQUIRE(s.settings.offline);
   REQUIRE(r.settings_changed);
   REQUIRE(r.restart);
-  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Enable") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Offline") == 0);
 
   s.item = static_cast<int>(Item::WifiSetup);
   handle(s, Input::Middle);
@@ -546,9 +590,9 @@ TEST_CASE("WiFi, Cloud and Layout ask on a Confirm page; No is the default") {
 
 TEST_CASE("Confirm questions follow the current value") {
   Settings s;
-  REQUIRE(std::strcmp(confirm_question(Item::Wifi, s), "Enable offline mode?") == 0);
+  REQUIRE(std::strcmp(confirm_question(Item::Wifi, s), "Go offline?") == 0);
   s.offline = true;
-  REQUIRE(std::strcmp(confirm_question(Item::Wifi, s), "Disable offline mode?") == 0);
+  REQUIRE(std::strcmp(confirm_question(Item::Wifi, s), "Go online?") == 0);
   REQUIRE(std::strcmp(confirm_question(Item::Cloud, s), "Disable cloud?") == 0);
   s.minimal = true;
   REQUIRE(std::strcmp(confirm_question(Item::Layout, s), "Switch to Full layout?") == 0);
@@ -556,9 +600,11 @@ TEST_CASE("Confirm questions follow the current value") {
 
 TEST_CASE("Hold goes back to Home from every page") {
   State s;
-  s.view = View::Pm25;
   REQUIRE(handle(s, Input::Hold).redraw == Redraw::None);
+  s.view = View::Pm25;
+  REQUIRE(handle(s, Input::Hold).redraw == Redraw::Fast);
   REQUIRE(s.screen == Screen::Home);
+  REQUIRE(s.view == View::Summary);
 
   s = in_settings(Item::Theme);
   s.view = View::Pm25;

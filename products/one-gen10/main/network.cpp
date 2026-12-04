@@ -254,6 +254,8 @@ bool network_take_cloud_change(bool &on) {
   return true;
 }
 
+NetState network_state() { return s_state.load(); }
+
 NetworkStatus network_status() {
   static char ssid[33];
   NetworkStatus s;

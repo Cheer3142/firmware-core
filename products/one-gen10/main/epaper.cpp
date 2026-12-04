@@ -343,8 +343,8 @@ bool show(Refresh mode, bool inverted) {
   }
   s_image_on_glass = true;
   s_non_full = mode == Refresh::Full ? 0 : s_non_full + 1;
-  ESP_LOGI(TAG, "%s refresh %lld ms", name(mode),
-           static_cast<long long>((esp_timer_get_time() - start_us) / 1000));
+  ESP_LOGI(TAG, "%s refresh %ld ms", name(mode),
+           static_cast<long>((esp_timer_get_time() - start_us) / 1000));
   return true;
 }
 

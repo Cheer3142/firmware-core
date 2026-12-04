@@ -10,7 +10,7 @@ LED bar.
 
 Before Home opens, the screen names each step as it runs, as on gen 9:
 Starting sensors (and the sensors that give no reading, if any), Connecting
-to WiFi then WiFi connected with the SSID or No WiFi (Offline mode instead
+to WiFi then WiFi connected with the SSID or No WiFi (Offline instead
 when WiFi is off), and Warming up until the CO2, PM and temperature /
 humidity sensors that were found give readings. Home then opens with data.
 Pads pressed meanwhile are dropped. Waits and timeouts are in
@@ -31,7 +31,7 @@ Pads pressed meanwhile are dropped. Waits and timeouts are in
   image. App rollback is on: a new image marks itself valid once WiFi works,
   otherwise the bootloader returns to the previous one. The URL is `http://`
   for now.
-- **Offline mode:** Settings > Offline mode Enable saves the choice and restarts; the
+- **Offline:** Settings > Connection Offline saves the choice and restarts; the
   task then marks the image valid and ends, so WiFi and the cloud stay off.
 - **While WiFi setup is open** BLE or the hotspot holds much of the heap, so
   the scheduled fetch, upload and update check wait until it closes. Only the
@@ -86,7 +86,7 @@ Pins are in [`main/board_config.h`](main/board_config.h).
     ([`main/trend.h`](main/trend.h)). A restart clears them.
   - **System:** S/N (WiFi MAC), model, firmware version, uptime, last reset
     reason, sensors (`All OK`, or `Check` and each sensor missing or not
-    reading) and the network connection (SSID, or Offline mode).
+    reading) and the network connection (SSID, or Offline).
 - **Fonts:** as on GO, Helvetica for text and Logisoso for metric names and
   figures.
 - **Levels:** ranges and names follow the AirGradient LED bar documentation:
@@ -101,25 +101,31 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 - **LED bar:** as on gen 9. The chosen metric fills one LED per level from the
   last LED down (nine at most; green, yellow, orange, red, purple, purple and
   red in turn for Hazardous). LED 0 shows a connection problem: red for no
-  WiFi, orange for server lost, violet for not registered. During WiFi setup:
-  middle LED blue while waiting, one white LED running while joining, all
-  white when joined, all red when joining failed. The bar is off when the
-  LED bar setting is Off.
+  WiFi, orange for server lost, violet for not registered. Connecting, from
+  start-up on: one white LED runs while WiFi joins and one green LED while
+  the server is reached (100 ms per step); the result then fills the bar for
+  3 s: red (WiFi failed), green (server ok), orange (server failed) or violet
+  (not registered). During WiFi setup: middle LED blue while waiting, one white
+  LED running while joining, all white when joined, all red when joining
+  failed. The bar is off when the LED bar setting is Off. Its own task
+  ([`main/ui.cpp`](main/ui.cpp) `led_task`) updates it every 100 ms.
 - **Pad LEDs (CAP1133):** each LED is linked to its pad, lit at rest and dark
   under a finger.
 - **Settings:** three slots; left and right scroll and wrap around, middle
   changes the centre item or leaves on Exit. A name too wide for its slot
   breaks onto two lines. Items: Exit, Frontlight (Off / Low / Med / High),
-  LED bar (CO2 / PM2.5 / Off), LED brightness (Low / Med / High: 16, 48, 128 of
-  255), Temp unit, Refresh (5 s to 1 min), Plot span
+  LED bar (CO2 / PM2.5 / Off), LED brightness (Low / Med / High / Full: 20,
+  50, 75, 100%), Temp unit, Refresh (5 s to 1 min), Plot span
   (1 h / 24 h / 7 d), Theme (Light / Dark), Layout (Full / Minimal; Minimal
   drops the Settings title, shows only the item name in the side slots and
-  the pad legend as symbols), Offline mode (Enable / Disable: WiFi and cloud off,
-  restarts), Cloud (Enable / Disable), WiFi setup. Offline, Cloud and Layout
+  the pad legend as symbols), Connection (Online / Offline; Offline turns WiFi and
+  cloud off and restarts), Cloud (Enable / Disable), WiFi setup. Connection,
+  Cloud and Layout
   ask first on a Confirm page (No / Yes, No chosen; left No, right Yes,
   middle applies). Values are saved in NVS namespace `ui`.
-- **Back to Home:** holding the middle pad for 2 s returns to the Home view
-  from any page (closing WiFi setup, dropping a Confirm). Left and right act
+- **Back to Home:** holding the middle pad for 1 s returns to the Home view
+  from any page (closing WiFi setup, dropping a Confirm); on Home it returns
+  to the first view (Summary). Left and right act
   when touched; the middle pad acts when the finger lifts.
 - **WiFi setup:** setup from `airgradient-provisioning`, one way at a time
   (both together leave too little heap for TLS). Middle on WiFi setup asks
@@ -131,7 +137,7 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   again"), the top right names the way (App / Hotspot) with its icon (icon only in Minimal),
   left / right switch to the other way and middle closes setup. The network
   is saved and joined, and the client's "disable cloud" choice sets Cloud;
-  setup closes by itself after 5 minutes. In offline mode the page says so
+  setup closes by itself after 5 minutes. When offline the page says so
   and nothing opens.
 - **Dark theme:** the panel border is driven black as well (border waveform
   0x04, LUT0; 0x05 in the light theme).

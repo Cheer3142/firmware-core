@@ -30,10 +30,10 @@ inline constexpr uint8_t kLedModeCo2 = 1;
 inline constexpr uint8_t kLedModePm25 = 2;
 inline constexpr uint8_t kLedModeCount = 3;
 
-// LED bar brightness: Low, Med, High on the WS2812 0..255 scale. High stays at
-// half scale: eleven LEDs at full draw about 660 mA.
-inline constexpr uint8_t kLedLevelCount = 3;
-inline constexpr uint8_t kLedBrightness[kLedLevelCount] = {16, 48, 128};
+// LED bar brightness: Low, Med, High, Full (20, 50, 75, 100%) on the WS2812
+// 0..255 scale.
+inline constexpr uint8_t kLedLevelCount = 4;
+inline constexpr uint8_t kLedBrightness[kLedLevelCount] = {51, 128, 191, 255};
 
 inline constexpr uint8_t kRefreshCount = 4;
 inline constexpr uint16_t kRefreshSeconds[kRefreshCount] = {5, 15, 30, 60};

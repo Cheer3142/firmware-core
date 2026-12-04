@@ -48,6 +48,7 @@ constexpr int M = 4;           // side margin
 constexpr int kTitleBase = 16; // title baseline
 constexpr int kRuleY = 20;     // rule under the Settings and WiFi setup titles
 constexpr uint32_t kTaskStack = 6144;
+constexpr uint32_t kLedTaskStack = 3072;
 constexpr uint32_t kIdleWaitMs = 1000;
 
 const char *const kDegC = "\xc2\xb0"
@@ -536,16 +537,17 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
 }
 
 void format_uptime(char *out, size_t len) {
-  const int64_t min = esp_timer_get_time() / 60000000;
-  const long long days = min / (24 * 60);
-  const long long hours = (min / 60) % 24;
-  const long long mins = min % 60;
+  // 32-bit minutes: the printf in ROM has no 64-bit formats.
+  const long min = static_cast<long>(esp_timer_get_time() / 60000000);
+  const long days = min / (24 * 60);
+  const long hours = (min / 60) % 24;
+  const long mins = min % 60;
   if (days > 0) {
-    snprintf(out, len, "%lld d %lld h", days, hours);
+    snprintf(out, len, "%ld d %ld h", days, hours);
   } else if (hours > 0) {
-    snprintf(out, len, "%lld h %02lld min", hours, mins);
+    snprintf(out, len, "%ld h %02ld min", hours, mins);
   } else {
-    snprintf(out, len, "%lld min", mins);
+    snprintf(out, len, "%ld min", mins);
   }
 }
 
@@ -725,7 +727,7 @@ void draw_system(const Readings &r) {
       {"Last reset", reset_reason_name()},
       {"Sensors", sensors},
       {net_label, net.connected                       ? net.name
-                  : net.state == NetState::Offline ? "Offline mode"
+                  : net.state == NetState::Offline ? "Offline"
                                                    : "Not connected"},
   };
   constexpr int kFirstBase = kHomeTop + 12;
@@ -1375,7 +1377,7 @@ void boot_sequence() {
   }
 
   if (s_state.settings.offline) {
-    show_boot("Offline mode", "WiFi is off", epaper::Refresh::Partial);
+    show_boot("Offline", "WiFi is off", epaper::Refresh::Partial);
     vTaskDelay(pdMS_TO_TICKS(board::kBootMessageMs));
   } else {
     show_boot("Connecting to WiFi...", "", epaper::Refresh::Partial);
@@ -1403,9 +1405,33 @@ void boot_sequence() {
   }
 }
 
+ui_model::LedNet to_led_net(NetState state) {
+  using ui_model::LedNet;
+  switch (state) {
+  case NetState::Starting:
+    return LedNet::Starting;
+  case NetState::Offline:
+    return LedNet::Offline;
+  case NetState::NoWifi:
+    return LedNet::NoWifi;
+  case NetState::CloudOff:
+    return LedNet::CloudOff;
+  case NetState::Connecting:
+    return LedNet::Connecting;
+  case NetState::NotRegistered:
+    return LedNet::NotRegistered;
+  case NetState::ServerLost:
+    return LedNet::ServerLost;
+  default:
+    return LedNet::Ok;
+  }
+}
+
 // LED bar status from the WiFi setup and the network state.
-ui_model::LedStatus led_status() {
+ui_model::LedStatus led_status(ui_model::LedSequence &seq) {
   using ui_model::LedStatus;
+  const LedStatus net = ui_model::led_sequence_status(
+      seq, to_led_net(network_state()), static_cast<uint32_t>(esp_timer_get_time() / 1000));
   if (wifi_portal_is_open()) {
     switch (wifi_portal_state()) {
     case PortalState::Open:
@@ -1420,33 +1446,30 @@ ui_model::LedStatus led_status() {
       break;
     }
   }
-  switch (network_status().state) {
-  case NetState::NoWifi:
-    return LedStatus::WifiLost;
-  case NetState::ServerLost:
-    return LedStatus::ServerLost;
-  case NetState::NotRegistered:
-    return LedStatus::NotRegistered;
-  default:
-    return LedStatus::None;
-  }
+  return net;
 }
 
-// Shows the LED bar for the current readings, status and settings.
-void update_led_bar() {
-  static int tick = 0;
-  const Readings r = readings_get();
-  ui_model::LedInput in;
-  in.mode = s_state.settings.led_mode;
-  in.co2_ok = r.co2_ok;
-  in.co2 = r.co2;
-  in.pm_ok = r.pm_ok;
-  in.pm25 = r.pm25;
-  in.status = led_status();
-  in.tick = tick++;
-  ui_model::Rgb colours[ui_model::kLedCount];
-  ui_model::led_bar_frame(in, colours);
-  led_bar_show(colours, kLedBrightness[s_state.settings.led_level % kLedLevelCount]);
+// LED bar task: one frame every kLedPeriodMs (the speed of the running LED),
+// from the start-up pages on, independent of the e-paper refreshes.
+void led_task(void *) {
+  constexpr uint32_t kLedPeriodMs = 100;
+  ui_model::LedSequence seq;
+  int tick = 0;
+  while (true) {
+    const Readings r = readings_get();
+    ui_model::LedInput in;
+    in.mode = s_state.settings.led_mode;
+    in.co2_ok = r.co2_ok;
+    in.co2 = r.co2;
+    in.pm_ok = r.pm_ok;
+    in.pm25 = r.pm25;
+    in.status = led_status(seq);
+    in.tick = tick++;
+    ui_model::Rgb colours[ui_model::kLedCount];
+    ui_model::led_bar_frame(in, colours);
+    led_bar_show(colours, kLedBrightness[s_state.settings.led_level % kLedLevelCount]);
+    vTaskDelay(pdMS_TO_TICKS(kLedPeriodMs));
+  }
 }
 
 void ui_task(void *) {
@@ -1457,7 +1480,6 @@ void ui_task(void *) {
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
   while (true) {
     update_trends();
-    update_led_bar();
     wifi_portal_poll();
     bool cloud = false;
     if (network_take_cloud_change(cloud) && cloud != s_state.settings.cloud) {
@@ -1502,4 +1524,5 @@ void ui_start(QueueHandle_t pads) {
     return;
   }
   xTaskCreate(ui_task, "ui", kTaskStack, nullptr, 5, nullptr);
+  xTaskCreate(led_task, "led", kLedTaskStack, nullptr, 4, nullptr);
 }

@@ -86,7 +86,8 @@ struct Result {
 // offline mode asks for a restart. WiFi, Cloud and Layout ask first on a Confirm
 // page: left picks No (the default), right picks Yes, middle applies the
 // choice and returns to Settings. Hold on any other page goes back to the Home
-// view (closing WiFi setup, dropping an open Confirm).
+// view (closing WiFi setup, dropping an open Confirm); Hold on Home goes back
+// to the first view (Summary).
 Result handle(State &state, Input input);
 
 // True for the items that change only after a Confirm page.
@@ -159,6 +160,10 @@ enum class LedStatus : uint8_t {
   SetupJoining,  // joining the network: one white LED running along the bar
   SetupJoined,   // joined: all white
   SetupFailed,   // could not join: all red
+  ServerConnecting, // WiFi up, first server reply pending: one green LED running
+  ServerOk,         // the server replied: all green
+  ServerFailed,     // the server could not be reached: all orange
+  Unregistered,     // the server does not know the device: all violet
 };
 
 struct LedInput {
@@ -168,11 +173,39 @@ struct LedInput {
   bool pm_ok = false;
   float pm25 = 0;
   LedStatus status = LedStatus::None;
-  int tick = 0; // advances once per update; drives the SetupJoining runner
+  int tick = 0; // advances once per update; drives the running LED
 };
 
 // Fills out[0 .. kLedCount - 1] with the colour of each LED, black for off.
 void led_bar_frame(const LedInput &in, Rgb out[kLedCount]);
+
+// Network state as the LED bar sees it (mirrors NetState in network.h).
+enum class LedNet : uint8_t {
+  Starting,      // joining WiFi
+  Offline,
+  NoWifi,
+  CloudOff,
+  Connecting,    // WiFi up, no server reply yet
+  NotRegistered,
+  ServerLost,
+  Ok,
+};
+
+// How long the result of a connection step stays on the whole bar.
+inline constexpr uint32_t kLedResultMs = 3000;
+
+// Connection sequence of the gen 9 ONE: a white LED runs while WiFi joins and
+// a green one while the server is reached; the result then fills the whole
+// bar for kLedResultMs (red: WiFi failed, green: server ok, orange: server
+// failed, violet: not registered) before the level bar returns.
+struct LedSequence {
+  LedNet last = LedNet::Starting;
+  LedStatus result = LedStatus::None;
+  uint32_t result_until_ms = 0;
+};
+
+// Status for the LED bar at now_ms, given the network state.
+LedStatus led_sequence_status(LedSequence &seq, LedNet net, uint32_t now_ms);
 
 // Temperature for the reading strip: one decimal between -10 and 100,
 // otherwise a whole number, so the text fits the cell.

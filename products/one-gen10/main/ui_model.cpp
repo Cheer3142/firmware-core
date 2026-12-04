@@ -20,7 +20,7 @@ constexpr const char *kFrontlightNames[kFrontlightLevels] = {"Off", "Low", "Med"
 constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "1 min"};
 constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d"};
 constexpr const char *kLedModeNames[kLedModeCount] = {"Off", "CO2", "PM2.5"};
-constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High"};
+constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High", "Full"};
 
 // Upper limits of each level (inclusive), from the AirGradient LED bar
 // documentation; above the last limit is the last level.
@@ -91,6 +91,11 @@ Result handle(State &state, Input input) {
   Result r;
   if (input == Input::Hold) {
     if (state.screen == Screen::Home) {
+      // On Home: back to the first view (Summary).
+      if (state.view != View::Summary) {
+        state.view = View::Summary;
+        r.redraw = Redraw::Fast;
+      }
       return r;
     }
     r.close_portal = state.screen == Screen::WifiSetup;
@@ -180,7 +185,7 @@ bool needs_confirm(Item item) {
 const char *confirm_question(Item item, const Settings &s) {
   switch (item) {
   case Item::Wifi:
-    return s.offline ? "Disable offline mode?" : "Enable offline mode?";
+    return s.offline ? "Go online?" : "Go offline?";
   case Item::Cloud:
     return s.cloud ? "Disable cloud?" : "Enable cloud?";
   case Item::Layout:
@@ -225,7 +230,7 @@ const char *item_name(Item item) {
   case Item::Layout:
     return "Layout";
   case Item::Wifi:
-    return "Offline mode";
+    return "Connection";
   case Item::Cloud:
     return "Cloud";
   case Item::WifiSetup:
@@ -259,7 +264,7 @@ const char *item_value(Item item, const Settings &s) {
   case Item::Layout:
     return s.minimal ? "Minimal" : "Full";
   case Item::Wifi:
-    return s.offline ? "Enable" : "Disable";
+    return s.offline ? "Offline" : "Online";
   case Item::Cloud:
     return s.cloud ? "Enable" : "Disable";
   case Item::WifiSetup:
@@ -378,14 +383,25 @@ void led_bar_frame(const LedInput &in, Rgb out[kLedCount]) {
     out[kLedCount / 2] = kBlue;
     return;
   case LedStatus::SetupJoining:
-    out[((in.tick % kLedCount) + kLedCount) % kLedCount] = kWhite;
+  case LedStatus::ServerConnecting:
+    out[((in.tick % kLedCount) + kLedCount) % kLedCount] =
+        in.status == LedStatus::SetupJoining ? kWhite : kGreen;
     return;
   case LedStatus::SetupJoined:
   case LedStatus::SetupFailed:
+  case LedStatus::ServerOk:
+  case LedStatus::ServerFailed:
+  case LedStatus::Unregistered: {
+    const Rgb all = in.status == LedStatus::SetupJoined    ? kWhite
+                    : in.status == LedStatus::SetupFailed  ? kRed
+                    : in.status == LedStatus::ServerOk     ? kGreen
+                    : in.status == LedStatus::ServerFailed ? kServerLostOrange
+                                                           : kViolet;
     for (int i = 0; i < kLedCount; ++i) {
-      out[i] = in.status == LedStatus::SetupJoined ? kWhite : kRed;
+      out[i] = all;
     }
     return;
+  }
   default:
     break;
   }
@@ -418,6 +434,45 @@ void led_bar_frame(const LedInput &in, Rgb out[kLedCount]) {
     break;
   default:
     break;
+  }
+}
+
+LedStatus led_sequence_status(LedSequence &seq, LedNet net, uint32_t now_ms) {
+  if (net != seq.last) {
+    LedStatus result = LedStatus::None;
+    if (seq.last == LedNet::Starting && net == LedNet::NoWifi) {
+      result = LedStatus::SetupFailed;
+    } else if (seq.last == LedNet::Connecting) {
+      result = net == LedNet::Ok              ? LedStatus::ServerOk
+               : net == LedNet::ServerLost    ? LedStatus::ServerFailed
+               : net == LedNet::NotRegistered ? LedStatus::Unregistered
+                                              : LedStatus::None;
+    }
+    if (result != LedStatus::None) {
+      seq.result = result;
+      seq.result_until_ms = now_ms + kLedResultMs;
+    }
+    seq.last = net;
+  }
+  if (seq.result != LedStatus::None) {
+    if (static_cast<int32_t>(seq.result_until_ms - now_ms) > 0) {
+      return seq.result;
+    }
+    seq.result = LedStatus::None;
+  }
+  switch (net) {
+  case LedNet::Starting:
+    return LedStatus::SetupJoining;
+  case LedNet::Connecting:
+    return LedStatus::ServerConnecting;
+  case LedNet::NoWifi:
+    return LedStatus::WifiLost;
+  case LedNet::ServerLost:
+    return LedStatus::ServerLost;
+  case LedNet::NotRegistered:
+    return LedStatus::NotRegistered;
+  default:
+    return LedStatus::None;
   }
 }
 
