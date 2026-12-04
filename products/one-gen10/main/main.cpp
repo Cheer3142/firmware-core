@@ -13,6 +13,7 @@
 #include "board_config.h"
 #include "ext_watchdog.h"
 #include "frontlight.h"
+#include "led_bar.h"
 #include "network.h"
 #include "sensors.h"
 #include "settings.h"
@@ -48,6 +49,7 @@ extern "C" void app_main() {
   ESP_LOGI(TAG, "version=%s", esp_app_get_description()->version);
   ESP_LOGI(TAG, "nvs=%s", esp_err_to_name(nvs_flash_init()));
   frontlight_init();
+  led_bar_init();
 
   i2c_master_bus_handle_t bus = open_i2c();
   QueueHandle_t pads = nullptr;

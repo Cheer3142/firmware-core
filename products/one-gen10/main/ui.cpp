@@ -24,6 +24,7 @@
 #include "epaper.h"
 #include "faces.h"
 #include "frontlight.h"
+#include "led_bar.h"
 #include "network.h"
 #include "readings.h"
 #include "settings.h"
@@ -61,6 +62,18 @@ uint32_t s_shown_seq = 0;
 PortalState s_portal_shown = PortalState::Off;
 bool s_switching_shown = false;
 const char *s_problem_shown = nullptr; // network problem in the Home header
+ui_model::AlertState s_alert;                   // CO2 / PM2.5 alert grades last drawn
+constexpr int64_t kAlertFlashUs = 10 * 1000000; // figure flashing after a rise
+constexpr int64_t kAlertBlinkUs = 600 * 1000;   // time per inverted or normal phase
+
+// Area of the CO2 (0) and PM2.5 (1) figure in the frame last drawn; w = 0
+// when the view does not show it.
+struct Rect {
+  int x, y, w, h;
+};
+Rect s_figure_rect[2];
+
+void set_figure_rect(int index, int x, int y, int w, int h) { s_figure_rect[index] = {x, y, w, h}; }
 int64_t s_last_data_us = 0;
 char s_serial[13] = "";
 
@@ -222,6 +235,9 @@ void draw_summary(const Readings &r) {
   home_header();
 
   const int half = (W - 2) / 2;
+  set_figure_rect(0, 0, kFiguresY + kColumnHeaderH, half, kFiguresH - kColumnHeaderH);
+  set_figure_rect(1, half + 2, kFiguresY + kColumnHeaderH, W - half - 2,
+                  kFiguresH - kColumnHeaderH);
   figure_column(0, kFiguresY, half, kFiguresH, "CO2", "ppm", r.co2_present, r.co2_ok, r.co2);
   figure_column(half + 2, kFiguresY, W - half - 2, kFiguresH, "PM2.5", kUgm3, r.pm_present, r.pm_ok,
                 static_cast<int>(r.pm25 + 0.5f));
@@ -565,8 +581,8 @@ void drop_icon(int cx, int base) {
 }
 
 // Minimal summary: no bars or grid. CO2 and PM2.5 as large figures under a
-// small name and unit, a thin rule, then temperature, humidity and pressure
-// with units only, and VOC over NOx in small type (they have no unit), spread
+// small name and unit at the left of each half, the figure centred in its half,
+// a thin rule, then temperature, humidity and pressure with units only, and VOC over NOx in small type (they have no unit), spread
 // evenly across one row.
 void draw_summary_minimal(const Readings &r) {
   home_header();
@@ -577,27 +593,34 @@ void draw_summary_minimal(const Readings &r) {
   const int half = W / 2;
 
   const struct {
-    int x;
+    int cx;
     const char *name;
     const char *unit;
     bool present;
     bool ok;
     int value;
   } figures[] = {
-      {M, "CO2", "ppm", r.co2_present, r.co2_ok, r.co2},
-      {half + M, "PM2.5", kUgm3, r.pm_present, r.pm_ok, static_cast<int>(r.pm25 + 0.5f)},
+      {half / 2, "CO2", "ppm", r.co2_present, r.co2_ok, r.co2},
+      {half + (W - half) / 2, "PM2.5", kUgm3, r.pm_present, r.pm_ok,
+       static_cast<int>(r.pm25 + 0.5f)},
   };
-  for (const auto &f : figures) {
+  for (int i = 0; i < 2; ++i) {
+    const auto &f = figures[i];
+    const int col_x = i == 0 ? 0 : half;
+    const int col_w = i == 0 ? half : W - half;
+    set_figure_rect(i, col_x, kNameBase + 2, col_w, kRuleY - kNameBase - 3);
+    // Name and unit at the left of the column.
     u8g2_SetFont(g(), u8g2_font_helvB10_tf);
     const int name_w = text_w(f.name);
-    text(f.x, kNameBase, f.name);
+    const int name_x = col_x + M;
+    text(name_x, kNameBase, f.name);
     if (f.present) {
       u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-      text(f.x + name_w + 4, kNameBase, f.unit);
+      text(name_x + name_w + 4, kNameBase, f.unit);
     }
     if (!f.present) {
       u8g2_SetFont(g(), u8g2_font_helvR10_tr);
-      text(f.x, kFigureBase - 12, "not found");
+      text_centre(f.cx, kFigureBase - 12, "not found");
       continue;
     }
     char v[16] = "-";
@@ -605,7 +628,7 @@ void draw_summary_minimal(const Readings &r) {
       snprintf(v, sizeof(v), "%d", f.value);
     }
     u8g2_SetFont(g(), u8g2_font_logisoso38_tn);
-    text(f.x, kFigureBase, v);
+    text_centre(f.cx, kFigureBase, v);
   }
   u8g2_DrawHLine(g(), M, kRuleY, W - 2 * M);
 
@@ -729,6 +752,7 @@ void draw_home(const Readings &r) {
   const int span = s_state.settings.span_idx % kSpanCount;
   switch (s_state.view) {
   case ui_model::View::Co2: {
+    set_figure_rect(0, 0, kHomeTop, W, H - kHomeTop);
     const int step = r.co2_ok ? ui_model::co2_step(r.co2) : 0;
     if (s_state.settings.minimal) {
       draw_glance_minimal("CO2", "ppm", r.co2_present, r.co2_ok, r.co2, ui_model::co2_face(step));
@@ -738,6 +762,7 @@ void draw_home(const Readings &r) {
     break;
   }
   case ui_model::View::Pm25: {
+    set_figure_rect(1, 0, kHomeTop, W, H - kHomeTop);
     const int step = r.pm_ok ? ui_model::pm25_step(r.pm25) : 0;
     const int pm = static_cast<int>(r.pm25 + 0.5f);
     if (s_state.settings.minimal) {
@@ -796,6 +821,28 @@ void draw_home(const Readings &r) {
 
 /* -------------------------------------------------------------- Settings */
 
+// Item name centred on cx with its baseline at base, in the current font. A
+// name wider than max_w breaks at its last space into two lines, centred on
+// base.
+void slot_name(int cx, int base, int max_w, const char *name) {
+  constexpr int kLineH = 10;
+  const char *space = std::strrchr(name, ' ');
+  if (text_w(name) <= max_w || space == nullptr) {
+    text_centre(cx, base, name);
+    return;
+  }
+  char first[24];
+  const size_t n = static_cast<size_t>(space - name);
+  if (n >= sizeof(first)) {
+    text_centre(cx, base, name);
+    return;
+  }
+  std::memcpy(first, name, n);
+  first[n] = '\0';
+  text_centre(cx, base - kLineH / 2, first);
+  text_centre(cx, base + kLineH / 2, space + 1);
+}
+
 void draw_slot(int x, int w, int item_index, bool centre) {
   constexpr int kTop = 30;
   constexpr int kSlotH = 68;
@@ -810,11 +857,11 @@ void draw_slot(int x, int w, int item_index, bool centre) {
   if (!centre && s_state.settings.minimal) {
     // Minimal layout: a side slot names its item only, centred.
     u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-    text_centre(cx, kTop + kSlotH / 2 + 4, ui_model::item_name(item));
+    slot_name(cx, kTop + kSlotH / 2 + 4, w - 6, ui_model::item_name(item));
     return;
   }
   u8g2_SetFont(g(), centre ? u8g2_font_helvB08_tf : u8g2_font_helvR08_tr);
-  text_centre(cx, kTop + 19, ui_model::item_name(item));
+  slot_name(cx, kTop + 19, w - 6, ui_model::item_name(item));
   u8g2_SetFont(g(), centre ? u8g2_font_helvB14_tf : u8g2_font_helvB12_tf);
   text_centre(cx, kTop + (centre ? 52 : 48), ui_model::item_value(item, s_state.settings));
   u8g2_SetDrawColor(g(), 1);
@@ -1069,6 +1116,62 @@ void draw_wifi_setup() {
   pad_legend(other, "back", other);
 }
 
+// kAlertCo2 / kAlertPm25 bits for CO2 or PM2.5 in r that rose to Unhealthy or
+// a worse level since the last call; 0 when none did.
+int alert_rose(const Readings &r) {
+  const int co2 = r.co2_ok ? ui_model::alert_grade(ui_model::co2_face(ui_model::co2_step(r.co2)))
+                           : -1;
+  const int pm25 =
+      r.pm_ok ? ui_model::alert_grade(ui_model::pm25_face(ui_model::pm25_step(r.pm25))) : -1;
+  return ui_model::alert_update(s_alert, co2, pm25);
+}
+
+// Inverts the figures of the metrics in mask on the canvas; the whole Home
+// area below the header when the view shows none of them.
+void invert_alert_area(int mask) {
+  u8g2_SetDrawColor(g(), 2); // XOR
+  bool any = false;
+  const int bits[2] = {ui_model::kAlertCo2, ui_model::kAlertPm25};
+  for (int i = 0; i < 2; ++i) {
+    const Rect &rc = s_figure_rect[i];
+    if ((mask & bits[i]) != 0 && rc.w > 0) {
+      box(rc.x, rc.y, rc.w, rc.h);
+      any = true;
+    }
+  }
+  if (!any) {
+    box(0, kHomeTop, W, H - kHomeTop);
+  }
+  u8g2_SetDrawColor(g(), 1);
+}
+
+// Blinks the figures in mask, inverted and normal in turn with partial
+// refreshes, for kAlertFlashUs. Ends on the normal frame with a full refresh,
+// which clears the afterimages the blinking leaves.
+void flash_alert(int mask) {
+  ESP_LOGI(TAG, "air quality alert: blinking%s%s", (mask & ui_model::kAlertCo2) ? " CO2" : "",
+           (mask & ui_model::kAlertPm25) ? " PM2.5" : "");
+  const bool dark = s_state.settings.dark;
+  const int64_t end = esp_timer_get_time() + kAlertFlashUs;
+  bool inverted = false;
+  while (esp_timer_get_time() < end) {
+    const int64_t phase_start = esp_timer_get_time();
+    invert_alert_area(mask);
+    inverted = !inverted;
+    if (!epaper::show(epaper::Refresh::Partial, dark)) {
+      break;
+    }
+    const int64_t left_us = kAlertBlinkUs - (esp_timer_get_time() - phase_start);
+    if (left_us > 0) {
+      vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(left_us / 1000)));
+    }
+  }
+  if (inverted) {
+    invert_alert_area(mask);
+  }
+  epaper::show(epaper::Refresh::Full, dark);
+}
+
 void render(Redraw redraw) {
   epaper::Refresh mode = epaper::Refresh::Partial;
   if (redraw == Redraw::Full) {
@@ -1078,11 +1181,15 @@ void render(Redraw redraw) {
   }
   u8g2_ClearBuffer(g());
   u8g2_SetDrawColor(g(), 1);
+  int flash = 0;
+  s_figure_rect[0].w = 0;
+  s_figure_rect[1].w = 0;
   if (s_state.screen == ui_model::Screen::Home) {
     const Readings r = readings_get();
     s_shown_seq = r.seq;
     s_last_data_us = esp_timer_get_time();
     s_problem_shown = network_problem(network_status().state);
+    flash = alert_rose(r);
     draw_home(r);
   } else if (s_state.screen == ui_model::Screen::WifiSetup) {
     draw_wifi_setup();
@@ -1094,6 +1201,9 @@ void render(Redraw redraw) {
     draw_settings();
   }
   epaper::show(mode, s_state.settings.dark);
+  if (flash != 0) {
+    flash_alert(flash);
+  }
 }
 
 Redraw stronger(Redraw a, Redraw b) {
@@ -1293,6 +1403,52 @@ void boot_sequence() {
   }
 }
 
+// LED bar status from the WiFi setup and the network state.
+ui_model::LedStatus led_status() {
+  using ui_model::LedStatus;
+  if (wifi_portal_is_open()) {
+    switch (wifi_portal_state()) {
+    case PortalState::Open:
+      return LedStatus::SetupOpen;
+    case PortalState::Connecting:
+      return LedStatus::SetupJoining;
+    case PortalState::Connected:
+      return LedStatus::SetupJoined;
+    case PortalState::Failed:
+      return LedStatus::SetupFailed;
+    default:
+      break;
+    }
+  }
+  switch (network_status().state) {
+  case NetState::NoWifi:
+    return LedStatus::WifiLost;
+  case NetState::ServerLost:
+    return LedStatus::ServerLost;
+  case NetState::NotRegistered:
+    return LedStatus::NotRegistered;
+  default:
+    return LedStatus::None;
+  }
+}
+
+// Shows the LED bar for the current readings, status and settings.
+void update_led_bar() {
+  static int tick = 0;
+  const Readings r = readings_get();
+  ui_model::LedInput in;
+  in.mode = s_state.settings.led_mode;
+  in.co2_ok = r.co2_ok;
+  in.co2 = r.co2;
+  in.pm_ok = r.pm_ok;
+  in.pm25 = r.pm25;
+  in.status = led_status();
+  in.tick = tick++;
+  ui_model::Rgb colours[ui_model::kLedCount];
+  ui_model::led_bar_frame(in, colours);
+  led_bar_show(colours, kLedBrightness[s_state.settings.led_level % kLedLevelCount]);
+}
+
 void ui_task(void *) {
   boot_sequence();
   render(Redraw::Full);
@@ -1301,6 +1457,7 @@ void ui_task(void *) {
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
   while (true) {
     update_trends();
+    update_led_bar();
     wifi_portal_poll();
     bool cloud = false;
     if (network_take_cloud_change(cloud) && cloud != s_state.settings.cloud) {

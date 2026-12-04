@@ -3,8 +3,8 @@
 Firmware for the AirGradient ONE gen 10 indoor monitor (ESP32-C5). This build
 covers the Home views and the Settings screen, the sensors that feed them, the
 frontlight, the pad LEDs, WiFi (saved networks, setup over a hotspot or BLE),
-the AirGradient cloud, firmware updates (OTA) and a clock for the plots. There
-is no LED bar yet.
+the AirGradient cloud, firmware updates (OTA), a clock for the plots and the
+LED bar.
 
 ## Start-up
 
@@ -49,6 +49,7 @@ Pads pressed meanwhile are dropped. Waits and timeouts are in
 | Senseair S88 (Modbus) | UART1: RX 4, TX 5 |
 | PMS5003 | UART0: RX 12, TX 11 |
 | Frontlight | LEDC PWM on GPIO 3 |
+| LED bar, 11 WS2812 | RMT on GPIO 27 |
 | TPL5010 external watchdog | DONE on GPIO 15, fed every second |
 
 Pins are in [`main/board_config.h`](main/board_config.h).
@@ -62,7 +63,8 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   - **Summary:** CO2 and PM2.5 side by side under black headers (name and
     unit), then temperature, humidity, pressure, VOC and NOx in five cells.
     With Layout set to Minimal: no bars or grid; CO2 and PM2.5 as large
-    figures under a small name and unit, a thin rule, then temperature,
+    figures centred in each half under a small name and unit at the left, a
+    thin rule, then temperature,
     humidity (drop icon) and pressure with units only, and VOC over NOx in
     small type at the right.
   - **CO2** and **PM2.5:** name and unit at the left, the figure beside them
@@ -91,11 +93,25 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   CO2 in 9 levels up to above 3000 ppm, PM2.5 in 10 levels up to above
   225.4 µg/m³; names from Good / Excellent to Hazardous
   ([`main/ui_model.cpp`](main/ui_model.cpp)).
+- **Alert:** when CO2 or PM2.5 rises into Unhealthy or a worse level, Home
+  blinks that figure (inverted and normal in turn, partial refreshes of
+  0.6 s) for 10 s, then makes a full refresh. The whole area below the top row
+  blinks on views without the figure. Staying in a level or falling back does
+  not blink; rising into it again does.
+- **LED bar:** as on gen 9. The chosen metric fills one LED per level from the
+  last LED down (nine at most; green, yellow, orange, red, purple, purple and
+  red in turn for Hazardous). LED 0 shows a connection problem: red for no
+  WiFi, orange for server lost, violet for not registered. During WiFi setup:
+  middle LED blue while waiting, one white LED running while joining, all
+  white when joined, all red when joining failed. The bar is off when the
+  LED bar setting is Off.
 - **Pad LEDs (CAP1133):** each LED is linked to its pad, lit at rest and dark
   under a finger.
 - **Settings:** three slots; left and right scroll and wrap around, middle
-  changes the centre item or leaves on Exit. Items: Exit, Frontlight
-  (Off / Low / Med / High), Temp unit, Refresh (5 s to 1 min), Plot span
+  changes the centre item or leaves on Exit. A name too wide for its slot
+  breaks onto two lines. Items: Exit, Frontlight (Off / Low / Med / High),
+  LED bar (CO2 / PM2.5 / Off), LED brightness (Low / Med / High: 16, 48, 128 of
+  255), Temp unit, Refresh (5 s to 1 min), Plot span
   (1 h / 24 h / 7 d), Theme (Light / Dark), Layout (Full / Minimal; Minimal
   drops the Settings title, shows only the item name in the side slots and
   the pad legend as symbols), Offline mode (Enable / Disable: WiFi and cloud off,

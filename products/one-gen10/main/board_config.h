@@ -42,6 +42,9 @@ inline constexpr int kEpdSpiHz = 4000000;
 inline constexpr int kFrontlightGpio = 3;
 inline constexpr uint32_t kFrontlightPwmHz = 5000;
 
+// WS2812 LED bar data line (RMT), 11 LEDs.
+inline constexpr int kLedBarGpio = 27;
+
 // Capacitive touch controller (CAP1133 or CAP1203, both at 0x28).
 // CS1 / CS2 / CS3 are the left, middle and right pads.
 inline constexpr uint8_t kTouchAddr = 0x28;

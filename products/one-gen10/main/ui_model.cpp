@@ -19,6 +19,8 @@ namespace {
 constexpr const char *kFrontlightNames[kFrontlightLevels] = {"Off", "Low", "Med", "High"};
 constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "1 min"};
 constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d"};
+constexpr const char *kLedModeNames[kLedModeCount] = {"Off", "CO2", "PM2.5"};
+constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High"};
 
 // Upper limits of each level (inclusive), from the AirGradient LED bar
 // documentation; above the last limit is the last level.
@@ -40,6 +42,12 @@ Redraw change(Item item, Settings &s) {
   switch (item) {
   case Item::Frontlight:
     s.frontlight = static_cast<uint8_t>((s.frontlight + 1) % kFrontlightLevels);
+    return Redraw::Partial;
+  case Item::LedBar:
+    s.led_mode = static_cast<uint8_t>((s.led_mode + 1) % kLedModeCount);
+    return Redraw::Partial;
+  case Item::LedLevel:
+    s.led_level = static_cast<uint8_t>((s.led_level + 1) % kLedLevelCount);
     return Redraw::Partial;
   case Item::TempUnit:
     s.fahrenheit = !s.fahrenheit;
@@ -202,6 +210,10 @@ const char *item_name(Item item) {
     return "Exit";
   case Item::Frontlight:
     return "Frontlight";
+  case Item::LedBar:
+    return "LED bar";
+  case Item::LedLevel:
+    return "LED brightness";
   case Item::TempUnit:
     return "Temp unit";
   case Item::Refresh:
@@ -229,6 +241,10 @@ const char *item_value(Item item, const Settings &s) {
     return "Home";
   case Item::Frontlight:
     return kFrontlightNames[s.frontlight % kFrontlightLevels];
+  case Item::LedBar:
+    return kLedModeNames[s.led_mode % kLedModeCount];
+  case Item::LedLevel:
+    return kLedLevelNames[s.led_level % kLedLevelCount];
   case Item::TempUnit:
     return s.fahrenheit ? "\xc2\xb0"
                           "F"
@@ -283,6 +299,126 @@ int co2_face(int step) {
 int pm25_face(int step) {
   constexpr int kFaces[kPm25Levels] = {0, 0, 1, 1, 2, 2, 3, 3, 4, 5};
   return step >= 1 && step <= kPm25Levels ? kFaces[step - 1] : -1;
+}
+
+int alert_grade(int face) {
+  constexpr int kUnhealthyFace = 3;
+  if (face < 0) {
+    return -1;
+  }
+  return face >= kUnhealthyFace ? face - kUnhealthyFace + 1 : 0;
+}
+
+namespace {
+
+// Stores grade in last unless it is -1; true when it rose to 1 or more.
+bool grade_rose(int &last, int grade) {
+  if (grade < 0) {
+    return false;
+  }
+  const bool rose = grade >= 1 && grade > last;
+  last = grade;
+  return rose;
+}
+
+} // namespace
+
+int alert_update(AlertState &s, int co2_grade, int pm25_grade) {
+  int rose = grade_rose(s.co2, co2_grade) ? kAlertCo2 : 0;
+  if (grade_rose(s.pm25, pm25_grade)) {
+    rose |= kAlertPm25;
+  }
+  return rose;
+}
+
+namespace {
+
+constexpr Rgb kGreen{0, 255, 0};
+constexpr Rgb kYellow{255, 255, 0};
+constexpr Rgb kOrange{255, 128, 0};
+constexpr Rgb kRed{255, 0, 0};
+constexpr Rgb kPurple{180, 0, 255};
+constexpr Rgb kWhite{255, 255, 255};
+constexpr Rgb kBlue{0, 0, 255};
+constexpr Rgb kServerLostOrange{233, 183, 54};
+constexpr Rgb kViolet{139, 24, 248};
+
+// Colour of each level; 'H' marks the hazardous level, purple and red in turn.
+constexpr char kCo2Colours[] = "GGYOORRPH";
+constexpr char kPm25Colours[] = "GGYYOORRPH";
+
+Rgb colour_of(char c) {
+  switch (c) {
+  case 'G':
+    return kGreen;
+  case 'Y':
+    return kYellow;
+  case 'O':
+    return kOrange;
+  case 'R':
+    return kRed;
+  default:
+    return kPurple;
+  }
+}
+
+constexpr int kMaxLevelLeds = 9;
+
+} // namespace
+
+void led_bar_frame(const LedInput &in, Rgb out[kLedCount]) {
+  for (int i = 0; i < kLedCount; ++i) {
+    out[i] = Rgb{};
+  }
+  if (in.mode == kLedModeOff || in.mode >= kLedModeCount) {
+    return;
+  }
+  switch (in.status) {
+  case LedStatus::SetupOpen:
+    out[kLedCount / 2] = kBlue;
+    return;
+  case LedStatus::SetupJoining:
+    out[((in.tick % kLedCount) + kLedCount) % kLedCount] = kWhite;
+    return;
+  case LedStatus::SetupJoined:
+  case LedStatus::SetupFailed:
+    for (int i = 0; i < kLedCount; ++i) {
+      out[i] = in.status == LedStatus::SetupJoined ? kWhite : kRed;
+    }
+    return;
+  default:
+    break;
+  }
+
+  int step = 0;
+  const char *colours = kCo2Colours;
+  if (in.mode == kLedModeCo2 && in.co2_ok) {
+    step = co2_step(in.co2);
+  } else if (in.mode == kLedModePm25 && in.pm_ok) {
+    step = pm25_step(in.pm25);
+    colours = kPm25Colours;
+  }
+  if (step > 0) {
+    const char c = colours[step - 1];
+    const int used = step < kMaxLevelLeds ? step : kMaxLevelLeds;
+    for (int k = 0; k < used; ++k) {
+      out[kLedCount - 1 - k] = c == 'H' ? (k % 2 == 0 ? kPurple : kRed) : colour_of(c);
+    }
+  }
+
+  switch (in.status) {
+  case LedStatus::WifiLost:
+    out[0] = kRed;
+    break;
+  case LedStatus::ServerLost:
+    out[0] = kServerLostOrange;
+    break;
+  case LedStatus::NotRegistered:
+    out[0] = kViolet;
+    break;
+  default:
+    break;
+  }
 }
 
 const char *pm25_band_name(int step) {

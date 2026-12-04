@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstring>
+#include <string>
 
 #include "trend.h"
 #include "ui_model.h"
@@ -144,6 +145,151 @@ TEST_CASE("Level names follow the LED colours") {
   REQUIRE(std::strcmp(pm25_band_name(pm25_step(150.0f)), "Very unhealthy") == 0);
   REQUIRE(std::strcmp(pm25_band_name(pm25_step(300.0f)), "Hazardous") == 0);
   REQUIRE(std::strcmp(co2_band_name(0), "") == 0);
+}
+
+TEST_CASE("Alert grade starts at Unhealthy") {
+  REQUIRE(alert_grade(co2_face(co2_step(1500))) == 0);
+  REQUIRE(alert_grade(co2_face(co2_step(1501))) == 1);
+  REQUIRE(alert_grade(co2_face(co2_step(2500))) == 2);
+  REQUIRE(alert_grade(co2_face(co2_step(3500))) == 3);
+  REQUIRE(alert_grade(pm25_face(pm25_step(55.4f))) == 0);
+  REQUIRE(alert_grade(pm25_face(pm25_step(56.0f))) == 1);
+  REQUIRE(alert_grade(pm25_face(pm25_step(300.0f))) == 3);
+  REQUIRE(alert_grade(-1) == -1);
+}
+
+TEST_CASE("Alert fires when a metric enters a worse level") {
+  AlertState s;
+  REQUIRE(alert_update(s, 0, 0) == 0);
+  REQUIRE(alert_update(s, 1, 0) == kAlertCo2); // CO2 becomes Unhealthy
+  REQUIRE(alert_update(s, 1, 0) == 0);         // stays
+  REQUIRE(alert_update(s, 2, 0) == kAlertCo2); // Very unhealthy
+  REQUIRE(alert_update(s, 1, 0) == 0);         // falls back
+  REQUIRE(alert_update(s, 1, 1) == kAlertPm25); // PM2.5 becomes Unhealthy
+  REQUIRE(alert_update(s, -1, -1) == 0);        // no readings keep the grades
+  REQUIRE(alert_update(s, 1, 1) == 0);
+  REQUIRE(alert_update(s, 0, 0) == 0);
+  REQUIRE(alert_update(s, 2, 2) == (kAlertCo2 | kAlertPm25));
+}
+
+namespace {
+
+// One letter per LED, index 0 first: G Y O R P (purple) W B V (violet)
+// S (server-lost orange), '.' for off.
+std::string led_string(const LedInput &in) {
+  Rgb out[kLedCount];
+  led_bar_frame(in, out);
+  std::string str;
+  for (const Rgb &c : out) {
+    if (c == Rgb{}) {
+      str += '.';
+    } else if (c == Rgb{0, 255, 0}) {
+      str += 'G';
+    } else if (c == Rgb{255, 255, 0}) {
+      str += 'Y';
+    } else if (c == Rgb{255, 128, 0}) {
+      str += 'O';
+    } else if (c == Rgb{255, 0, 0}) {
+      str += 'R';
+    } else if (c == Rgb{180, 0, 255}) {
+      str += 'P';
+    } else if (c == Rgb{255, 255, 255}) {
+      str += 'W';
+    } else if (c == Rgb{0, 0, 255}) {
+      str += 'B';
+    } else if (c == Rgb{139, 24, 248}) {
+      str += 'V';
+    } else if (c == Rgb{233, 183, 54}) {
+      str += 'S';
+    } else {
+      str += '?';
+    }
+  }
+  return str;
+}
+
+LedInput co2_input(int ppm) {
+  LedInput in;
+  in.mode = kLedModeCo2;
+  in.co2_ok = true;
+  in.co2 = ppm;
+  return in;
+}
+
+} // namespace
+
+TEST_CASE("LED bar fills one LED per CO2 level from the last index") {
+  REQUIRE(led_string(co2_input(500)) == "..........G");
+  REQUIRE(led_string(co2_input(700)) == ".........GG");
+  REQUIRE(led_string(co2_input(900)) == "........YYY");
+  REQUIRE(led_string(co2_input(1100)) == ".......OOOO");
+  REQUIRE(led_string(co2_input(1400)) == "......OOOOO");
+  REQUIRE(led_string(co2_input(1600)) == ".....RRRRRR");
+  REQUIRE(led_string(co2_input(1900)) == "....RRRRRRR");
+  REQUIRE(led_string(co2_input(2500)) == "...PPPPPPPP");
+  REQUIRE(led_string(co2_input(3500)) == "..PRPRPRPRP");
+}
+
+TEST_CASE("LED bar shows PM2.5 levels, nine LEDs at most") {
+  LedInput in;
+  in.mode = kLedModePm25;
+  in.pm_ok = true;
+  in.pm25 = 3.0f;
+  REQUIRE(led_string(in) == "..........G");
+  in.pm25 = 30.0f;
+  REQUIRE(led_string(in) == ".......YYYY");
+  in.pm25 = 50.0f;
+  REQUIRE(led_string(in) == ".....OOOOOO");
+  in.pm25 = 150.0f;
+  REQUIRE(led_string(in) == "..PPPPPPPPP");
+  in.pm25 = 300.0f;
+  REQUIRE(led_string(in) == "..PRPRPRPRP");
+}
+
+TEST_CASE("LED bar: off, no reading, connection problems and WiFi setup") {
+  LedInput in = co2_input(500);
+  in.mode = kLedModeOff;
+  in.status = LedStatus::WifiLost;
+  REQUIRE(led_string(in) == "...........");
+
+  in = co2_input(500);
+  in.co2_ok = false;
+  REQUIRE(led_string(in) == "...........");
+
+  in = co2_input(500);
+  in.status = LedStatus::WifiLost;
+  REQUIRE(led_string(in) == "R.........G");
+  in.status = LedStatus::ServerLost;
+  REQUIRE(led_string(in) == "S.........G");
+  in.status = LedStatus::NotRegistered;
+  REQUIRE(led_string(in) == "V.........G");
+
+  in.status = LedStatus::SetupOpen;
+  REQUIRE(led_string(in) == ".....B.....");
+  in.status = LedStatus::SetupJoining;
+  in.tick = 2;
+  REQUIRE(led_string(in) == "..W........");
+  in.tick = 13;
+  REQUIRE(led_string(in) == "..W........");
+  in.status = LedStatus::SetupJoined;
+  REQUIRE(led_string(in) == "WWWWWWWWWWW");
+  in.status = LedStatus::SetupFailed;
+  REQUIRE(led_string(in) == "RRRRRRRRRRR");
+}
+
+TEST_CASE("LED bar items cycle mode and brightness") {
+  State s = in_settings(Item::LedBar);
+  REQUIRE(std::strcmp(item_name(Item::LedBar), "LED bar") == 0);
+  REQUIRE(std::strcmp(item_value(Item::LedBar, s.settings), "CO2") == 0);
+  handle(s, Input::Middle);
+  REQUIRE(std::strcmp(item_value(Item::LedBar, s.settings), "PM2.5") == 0);
+  handle(s, Input::Middle);
+  REQUIRE(std::strcmp(item_value(Item::LedBar, s.settings), "Off") == 0);
+
+  s = in_settings(Item::LedLevel);
+  REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "High") == 0);
+  handle(s, Input::Middle);
+  REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Low") == 0);
 }
 
 TEST_CASE("Temperature keeps one decimal only while it fits the cell") {

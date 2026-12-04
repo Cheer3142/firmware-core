@@ -25,6 +25,8 @@ enum class Input : uint8_t { Left, Middle, Right, Hold };
 enum class Item : uint8_t {
   Exit,
   Frontlight,
+  LedBar,
+  LedLevel,
   TempUnit,
   Refresh,
   PlotSpan,
@@ -116,6 +118,61 @@ const char *pm25_band_name(int step);
 // orange, red, purple, purple-red. -1 for no level (step 0).
 int co2_face(int step);
 int pm25_face(int step);
+
+// Alert grade of a face: 0 below Unhealthy, 1 Unhealthy, 2 Very unhealthy,
+// 3 Hazardous. -1 (no level) gives -1.
+int alert_grade(int face);
+
+// Alert grade last seen per metric.
+struct AlertState {
+  int co2 = 0;
+  int pm25 = 0;
+};
+
+// Bits of alert_update's result: the metric that rose.
+inline constexpr int kAlertCo2 = 1;
+inline constexpr int kAlertPm25 = 2;
+
+// Records the current grades; -1 (no reading) keeps the last one. Returns
+// kAlertCo2 and / or kAlertPm25 for each metric that rose to a higher grade of
+// 1 or more, so the Home view flashes it; 0 when none did.
+int alert_update(AlertState &s, int co2_grade, int pm25_grade);
+
+// LED bar, as on the gen 9 ONE: the level of the chosen metric fills LEDs from
+// the last index down (one LED per level, nine at most), and LED 0 shows a
+// connection problem. WiFi setup replaces the bar with its own pattern.
+inline constexpr int kLedCount = 11;
+
+struct Rgb {
+  uint8_t r = 0;
+  uint8_t g = 0;
+  uint8_t b = 0;
+  bool operator==(const Rgb &o) const { return r == o.r && g == o.g && b == o.b; }
+};
+
+enum class LedStatus : uint8_t {
+  None,
+  WifiLost,      // LED 0 red
+  ServerLost,    // LED 0 orange
+  NotRegistered, // LED 0 violet
+  SetupOpen,     // WiFi setup waiting: middle LED blue
+  SetupJoining,  // joining the network: one white LED running along the bar
+  SetupJoined,   // joined: all white
+  SetupFailed,   // could not join: all red
+};
+
+struct LedInput {
+  uint8_t mode = kLedModeCo2; // kLedModeOff, kLedModeCo2 or kLedModePm25
+  bool co2_ok = false;
+  int co2 = 0;
+  bool pm_ok = false;
+  float pm25 = 0;
+  LedStatus status = LedStatus::None;
+  int tick = 0; // advances once per update; drives the SetupJoining runner
+};
+
+// Fills out[0 .. kLedCount - 1] with the colour of each LED, black for off.
+void led_bar_frame(const LedInput &in, Rgb out[kLedCount]);
 
 // Temperature for the reading strip: one decimal between -10 and 100,
 // otherwise a whole number, so the text fits the cell.
