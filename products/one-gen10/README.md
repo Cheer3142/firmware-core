@@ -134,7 +134,11 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   3 s: red (WiFi failed), green (server ok), orange (server failed) or violet
   (not registered). During WiFi setup: middle LED blue while waiting, one white
   LED running while joining, all white when joined, all red when joining
-  failed. The bar is off when the LED bar setting is Off. Its own task
+  failed. With the LED bar setting on GO IAQS the bar shows the score as on
+  gen 9: 11 - score LEDs from the last LED down (score 10 lights one, score 0
+  all eleven), blue for Good, orange for Moderate, red for Unhealthy; a
+  connection problem clears the bar and lights only LED 0. The bar is off
+  when the LED bar setting is Off. Its own task
   ([`main/ui.cpp`](main/ui.cpp) `led_task`) updates it every 100 ms.
 - **Pad LEDs (CAP1133):** each LED is linked to its pad, lit at rest and dark
   under a finger.

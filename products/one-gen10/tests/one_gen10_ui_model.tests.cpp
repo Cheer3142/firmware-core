@@ -178,7 +178,7 @@ TEST_CASE("Alert fires when a metric enters Unhealthy or worse") {
 namespace {
 
 // One letter per LED, index 0 first: G Y O R P (purple) W B V (violet)
-// S (server-lost orange), '.' for off.
+// S (server-lost orange) A (GO IAQS Good blue), '.' for off.
 std::string led_string(const LedInput &in) {
   Rgb out[kLedCount];
   led_bar_frame(in, out);
@@ -204,6 +204,8 @@ std::string led_string(const LedInput &in) {
       str += 'V';
     } else if (c == Rgb{233, 183, 54}) {
       str += 'S';
+    } else if (c == Rgb{0x64, 0x8E, 0xFF}) {
+      str += 'A';
     } else {
       str += '?';
     }
@@ -247,6 +249,28 @@ TEST_CASE("LED bar shows PM2.5 levels, nine LEDs at most") {
   REQUIRE(led_string(in) == "..PPPPPPPPP");
   in.pm25 = 300.0f;
   REQUIRE(led_string(in) == "..PRPRPRPRP");
+}
+
+TEST_CASE("LED bar shows the GO IAQS score, 11 - score LEDs") {
+  LedInput in;
+  in.mode = kLedModeGoIaqs;
+  REQUIRE(led_string(in) == "...........");
+  in.co2_ok = true;
+  in.co2 = 420;
+  REQUIRE(led_string(in) == "..........A");
+  in.pm_ok = true;
+  in.pm25 = 12.0f; // PM 7, CO2 10: score 7
+  REQUIRE(led_string(in) == "......OOOOO");
+  in.pm25 = 6.0f; // PM 9, CO2 10: score 9
+  REQUIRE(led_string(in) == ".........AA");
+  in.pm25 = 80.0f; // PM 1: score 1
+  REQUIRE(led_string(in) == ".RRRRRRRRRR");
+  in.pm25 = 250.0f; // score 0: all 11
+  REQUIRE(led_string(in) == "RRRRRRRRRRR");
+  in.status = LedStatus::WifiLost;
+  REQUIRE(led_string(in) == "R..........");
+  in.status = LedStatus::ServerLost;
+  REQUIRE(led_string(in) == "S..........");
 }
 
 TEST_CASE("LED bar: off, no reading, connection problems and WiFi setup") {
@@ -328,6 +352,8 @@ TEST_CASE("LED bar items cycle mode and brightness") {
   REQUIRE(std::strcmp(item_value(Item::LedBar, s.settings), "CO2") == 0);
   handle(s, Input::Middle);
   REQUIRE(std::strcmp(item_value(Item::LedBar, s.settings), "PM2.5") == 0);
+  handle(s, Input::Middle);
+  REQUIRE(std::strcmp(item_value(Item::LedBar, s.settings), "GO IAQS") == 0);
   handle(s, Input::Middle);
   REQUIRE(std::strcmp(item_value(Item::LedBar, s.settings), "Off") == 0);
 

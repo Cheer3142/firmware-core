@@ -187,7 +187,7 @@ enum class LedStatus : uint8_t {
 };
 
 struct LedInput {
-  uint8_t mode = kLedModeCo2; // kLedModeOff, kLedModeCo2 or kLedModePm25
+  uint8_t mode = kLedModeCo2; // kLedModeOff, kLedModeCo2, kLedModePm25 or kLedModeGoIaqs
   bool co2_ok = false;
   int co2 = 0;
   bool pm_ok = false;

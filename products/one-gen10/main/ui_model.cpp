@@ -19,7 +19,7 @@ namespace {
 constexpr const char *kFrontlightNames[kFrontlightLevels] = {"Off", "Low", "Med", "High"};
 constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "1 min"};
 constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d"};
-constexpr const char *kLedModeNames[kLedModeCount] = {"Off", "CO2", "PM2.5"};
+constexpr const char *kLedModeNames[kLedModeCount] = {"Off", "CO2", "PM2.5", "GO IAQS"};
 constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High", "Max"};
 
 // Upper limits of each level (inclusive), from the AirGradient LED bar
@@ -415,6 +415,10 @@ constexpr Rgb kWhite{255, 255, 255};
 constexpr Rgb kBlue{0, 0, 255};
 constexpr Rgb kServerLostOrange{233, 183, 54};
 constexpr Rgb kViolet{139, 24, 248};
+// GO IAQS categories on the LED bar, as on gen 9: Good, Moderate, Unhealthy.
+constexpr Rgb kIaqsGood{0x64, 0x8E, 0xFF};
+constexpr Rgb kIaqsModerate{255, 128, 0};
+constexpr Rgb kIaqsUnhealthy{255, 0, 0};
 
 // Colour of each level; 'H' marks the hazardous level, purple and red in turn.
 constexpr char kCo2Colours[] = "GGYOORRPH";
@@ -474,19 +478,34 @@ void led_bar_frame(const LedInput &in, Rgb out[kLedCount]) {
     break;
   }
 
-  int step = 0;
-  const char *colours = kCo2Colours;
-  if (in.mode == kLedModeCo2 && in.co2_ok) {
-    step = co2_step(in.co2);
-  } else if (in.mode == kLedModePm25 && in.pm_ok) {
-    step = pm25_step(in.pm25);
-    colours = kPm25Colours;
-  }
-  if (step > 0) {
-    const char c = colours[step - 1];
-    const int used = step < kMaxLevelLeds ? step : kMaxLevelLeds;
-    for (int k = 0; k < used; ++k) {
-      out[kLedCount - 1 - k] = c == 'H' ? (k % 2 == 0 ? kPurple : kRed) : colour_of(c);
+  if (in.mode == kLedModeGoIaqs) {
+    // A connection problem clears the bar and shows only LED 0, so it is
+    // not read as part of the score.
+    const bool problem = in.status == LedStatus::WifiLost || in.status == LedStatus::ServerLost ||
+                         in.status == LedStatus::NotRegistered;
+    const int subs[2] = {in.pm_ok ? goiaqs_pm25(in.pm25) : -1, in.co2_ok ? goiaqs_co2(in.co2) : -1};
+    const int score = goiaqs_score(subs, 2);
+    if (!problem && score >= 0) {
+      const Rgb c = score >= 8 ? kIaqsGood : score >= 4 ? kIaqsModerate : kIaqsUnhealthy;
+      for (int k = 0; k < kLedCount - score; ++k) {
+        out[kLedCount - 1 - k] = c;
+      }
+    }
+  } else {
+    int step = 0;
+    const char *colours = kCo2Colours;
+    if (in.mode == kLedModeCo2 && in.co2_ok) {
+      step = co2_step(in.co2);
+    } else if (in.mode == kLedModePm25 && in.pm_ok) {
+      step = pm25_step(in.pm25);
+      colours = kPm25Colours;
+    }
+    if (step > 0) {
+      const char c = colours[step - 1];
+      const int used = step < kMaxLevelLeds ? step : kMaxLevelLeds;
+      for (int k = 0; k < used; ++k) {
+        out[kLedCount - 1 - k] = c == 'H' ? (k % 2 == 0 ? kPurple : kRed) : colour_of(c);
+      }
     }
   }
 
