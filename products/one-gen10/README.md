@@ -72,7 +72,13 @@ Pins are in [`main/board_config.h`](main/board_config.h).
     thin rule, then temperature,
     humidity (drop icon) and pressure with units only, and VOC over NOx in
     small type at the right.
-  - **GO IAQS Score:** the [GO IAQS Score](https://goaqs.org/) from PM2.5
+    While the LED bar shows GO IAQS, the score (`6(B)`, letter smaller,
+    under the category name) takes the column of the reading with the better GO IAQS
+    sub-score, and that reading moves to the bottom row in place of VOC and
+    NOx. On a tie the score keeps its column (PM2.5 at first). The alert
+    blink follows the moved reading.
+  - **GO IAQS Score:** left out of the views while the LED bar shows GO
+    IAQS (Summary shows the score then). The [GO IAQS Score](https://goaqs.org/) from PM2.5
     and CO2, 10 (best) to 0, with `/10`, the letter (A, B or Z) in a black box
     and the category (Good, Moderate, Unhealthy). Below: the 0 to 10 scale
     with the current score filled and the band names, then the dominant
@@ -107,7 +113,9 @@ Pins are in [`main/board_config.h`](main/board_config.h).
     span (`last 24 h`) at the top left, the current value at the top right, a
     3 px line with its highest and lowest points marked and labelled, a dashed
     line at the GO IAQS Good limit (CO2 800 ppm, PM2.5 10 µg/m³) when it falls
-    inside the plotted range, and only the span start and `now` below.
+    inside the plotted range, a dotted line at the span's average labelled
+    `avg` at the right, and only the span start and `now` below. A nearly
+    flat line gets no marks and no average.
   - **System:** S/N (WiFi MAC), model, firmware version, uptime, last reset
     reason, sensors (`All OK`, or `Check` and each sensor missing or not
     reading) and the network connection (SSID, or Offline).

@@ -51,6 +51,26 @@ TEST_CASE("Home: left and right step through the views and wrap around") {
   REQUIRE(s.screen == Screen::Home);
 }
 
+TEST_CASE("Home: Score is skipped while the LED bar shows GO IAQS") {
+  State s;
+  s.settings.led_mode = kLedModeGoIaqs;
+  handle(s, Input::Right);
+  REQUIRE(s.view == View::Co2);
+  handle(s, Input::Left);
+  REQUIRE(s.view == View::Summary);
+  REQUIRE_FALSE(view_shown(View::Score, s.settings));
+  s.settings.led_mode = kLedModePm25;
+  REQUIRE(view_shown(View::Score, s.settings));
+
+  // Switching the LED bar to GO IAQS while Score is current goes back to Summary.
+  s = in_settings(Item::LedBar);
+  s.view = View::Score;
+  s.settings.led_mode = kLedModePm25;
+  handle(s, Input::Middle);
+  REQUIRE(s.settings.led_mode == kLedModeGoIaqs);
+  REQUIRE(s.view == View::Summary);
+}
+
 TEST_CASE("Home: middle opens Settings at Exit; Exit returns to the same view") {
   State s;
   s.view = View::Pm25;
@@ -723,4 +743,15 @@ TEST_CASE("GO IAQS score: the worst sub-score, one lower when all are equal and 
   REQUIRE(std::string(goiaqs_category(3)) == "Unhealthy");
   REQUIRE(goiaqs_letter(4) == 'B');
   REQUIRE(goiaqs_letter(0) == 'Z');
+}
+
+TEST_CASE("GO IAQS takes the Summary slot of the better reading") {
+  REQUIRE(goiaqs_summary_slot(-1, -1, 0) == -1);
+  REQUIRE(goiaqs_summary_slot(9, 6, -1) == 1);  // PM2.5 better
+  REQUIRE(goiaqs_summary_slot(4, 8, -1) == 0);  // CO2 better
+  REQUIRE(goiaqs_summary_slot(7, -1, -1) == 0); // no CO2
+  REQUIRE(goiaqs_summary_slot(-1, 7, -1) == 1); // no PM2.5
+  REQUIRE(goiaqs_summary_slot(6, 6, -1) == 1);  // tie, no previous: PM2.5
+  REQUIRE(goiaqs_summary_slot(6, 6, 0) == 0);   // tie keeps the previous slot
+  REQUIRE(goiaqs_summary_slot(6, 6, 1) == 1);
 }

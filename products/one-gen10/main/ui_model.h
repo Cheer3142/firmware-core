@@ -104,8 +104,12 @@ const char *confirm_detail(Item item, const Settings &s);
 // Item index offset steps from `item`, wrapped into the carousel.
 int wrap(int item, int offset);
 
-// View offset steps from `view`, wrapped into the Home views.
-View wrap_view(View view, int offset);
+// Whether a Home view is in the scroll order. Score is left out while the
+// LED bar shows GO IAQS: Summary shows the score then.
+bool view_shown(View view, const Settings &s);
+
+// View offset steps from `view`, wrapped into the Home views shown.
+View wrap_view(View view, int offset, const Settings &s);
 
 const char *item_name(Item item);
 // Current value text of an item ("Med", "\xc2\xb0" "C", "30 s", ...).
@@ -158,6 +162,12 @@ int goiaqs_score(const int *subs, int n);
 // (Z, 3-0).
 const char *goiaqs_category(int score);
 char goiaqs_letter(int score);
+
+// Summary slot the GO IAQS score takes while the LED bar shows GO IAQS:
+// 0 (CO2) or 1 (PM2.5), whichever sub-score is better (a missing one counts
+// as best); on a tie the previous slot, else PM2.5. -1 when both are
+// missing. The reading it replaces moves to the bottom row.
+int goiaqs_summary_slot(int pm_sub, int co2_sub, int previous);
 
 // LED bar, as on the gen 9 ONE: the level of the chosen metric fills LEDs from
 // the last index down (one LED per level, nine at most), and LED 0 shows a

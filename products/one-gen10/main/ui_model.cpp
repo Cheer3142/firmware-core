@@ -85,9 +85,20 @@ int wrap(int item, int offset) {
   return ((item + offset) % n + n) % n;
 }
 
-View wrap_view(View view, int offset) {
+bool view_shown(View view, const Settings &s) {
+  return view != View::Score || s.led_mode != kLedModeGoIaqs;
+}
+
+View wrap_view(View view, int offset, const Settings &s) {
   const int n = kViewCount;
-  return static_cast<View>(((static_cast<int>(view) + offset) % n + n) % n);
+  const int dir = offset < 0 ? -1 : 1;
+  int v = static_cast<int>(view);
+  for (int left = offset < 0 ? -offset : offset; left > 0; --left) {
+    do {
+      v = ((v + dir) % n + n) % n;
+    } while (!view_shown(static_cast<View>(v), s));
+  }
+  return static_cast<View>(v);
 }
 
 Result handle(State &state, Input input) {
@@ -111,7 +122,7 @@ Result handle(State &state, Input input) {
       state.screen = Screen::Settings;
       state.item = 0;
     } else {
-      state.view = wrap_view(state.view, input == Input::Right ? 1 : -1);
+      state.view = wrap_view(state.view, input == Input::Right ? 1 : -1, state.settings);
     }
     r.redraw = Redraw::Fast;
     return r;
@@ -178,6 +189,9 @@ Result handle(State &state, Input input) {
   }
   r.redraw = change(item, state.settings);
   r.settings_changed = r.redraw != Redraw::None;
+  if (!view_shown(state.view, state.settings)) {
+    state.view = View::Summary;
+  }
   return r;
 }
 
@@ -350,6 +364,19 @@ const char *goiaqs_category(int score) {
 }
 
 char goiaqs_letter(int score) { return score >= 8 ? 'A' : score >= 4 ? 'B' : 'Z'; }
+
+int goiaqs_summary_slot(int pm_sub, int co2_sub, int previous) {
+  if (pm_sub < 0 && co2_sub < 0) {
+    return -1;
+  }
+  if (co2_sub < 0 || (pm_sub >= 0 && co2_sub > pm_sub)) {
+    return 0;
+  }
+  if (pm_sub < 0 || pm_sub > co2_sub) {
+    return 1;
+  }
+  return previous >= 0 ? previous : 1;
+}
 
 int pm25_step(float ugm3) {
   for (int i = 0; i < kPm25Levels - 1; ++i) {

@@ -89,6 +89,7 @@ Rect s_figure_rect[2];
 void set_figure_rect(int index, int x, int y, int w, int h) { s_figure_rect[index] = {x, y, w, h}; }
 int64_t s_last_data_us = 0;
 char s_serial[13] = "";
+int s_iaqs_slot = -1; // Summary slot of the GO IAQS score, kept for ties
 
 // Plot data for every span, fed from new readings by update_trends().
 enum Metric { kCo2, kPm25, kTempC, kRh, kMetricCount };
@@ -124,14 +125,21 @@ void triangle_right(int x, int base) {
 /* ------------------------------------------------------------------ Home */
 
 // Position of the current Home view, centred at the top: one 8 px outlined
-// square per view, the current one a filled bar twice as wide.
+// square per view shown, the current one a filled bar twice as wide.
 void view_marks(int top) {
   constexpr int kSize = 8;
   constexpr int kCurrentW = 2 * kSize;
   constexpr int kGap = 4;
-  constexpr int kTotalW = (ui_model::kViewCount - 1) * (kSize + kGap) + kCurrentW;
-  int x = (W - kTotalW) / 2;
+  int shown = 0;
   for (int i = 0; i < ui_model::kViewCount; ++i) {
+    shown += ui_model::view_shown(static_cast<ui_model::View>(i), s_state.settings) ? 1 : 0;
+  }
+  const int total_w = (shown - 1) * (kSize + kGap) + kCurrentW;
+  int x = (W - total_w) / 2;
+  for (int i = 0; i < ui_model::kViewCount; ++i) {
+    if (!ui_model::view_shown(static_cast<ui_model::View>(i), s_state.settings)) {
+      continue;
+    }
     if (i == static_cast<int>(s_state.view)) {
       box(x, top, kCurrentW, kSize);
       x += kCurrentW + kGap;
@@ -237,8 +245,9 @@ void header_bar(int x, int y, int w, int h) {
 constexpr int kColumnHeaderH = 19; // summary CO2 / PM2.5 header
 
 // Five cells across the full width, split by 2 px gaps: a 14 px header with
-// the name and unit, the value centred below.
-void reading_strip(int y, const Readings &r, bool fahrenheit) {
+// the name and unit, the value centred below. With `moved` 0 (CO2) or 1
+// (PM2.5) that reading takes the place of VOC and NOx, in four cells.
+void reading_strip(int y, const Readings &r, bool fahrenheit, int moved = -1) {
   char t[24] = "-", rh[16] = "-", hpa[16] = "-", voc[16] = "-", nox[16] = "-";
   if (r.th_ok) {
     const float temp = fahrenheit ? r.temp_c * 9.0f / 5.0f + 32.0f : r.temp_c;
@@ -258,10 +267,33 @@ void reading_strip(int y, const Readings &r, bool fahrenheit) {
   snprintf(temp_label, sizeof(temp_label), "TEMP %s", fahrenheit ? kDegF : kDegC);
   const char *labels[5] = {temp_label, "RH %", "hPa", "VOC", "NOx"};
   const char *values[5] = {t, rh, hpa, voc, nox};
-  constexpr int kCells = 5;
+  const int kCells = moved >= 0 ? 4 : 5;
   constexpr int kGap = 2;
   constexpr int kHeaderH = 14;
   const int cell_w = (W - (kCells - 1) * kGap) / kCells;
+  char moved_label[24];
+  char moved_value[16] = "-";
+  if (moved == 0) {
+    snprintf(moved_label, sizeof(moved_label), "CO2 ppm");
+    if (r.co2_ok) {
+      snprintf(moved_value, sizeof(moved_value), "%d", r.co2);
+    }
+  } else if (moved == 1) {
+    snprintf(moved_label, sizeof(moved_label), "PM2.5 %s", kUgm3);
+    u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+    if (text_w(moved_label) > W - 3 * (cell_w + kGap) - 4) {
+      snprintf(moved_label, sizeof(moved_label), "PM2.5");
+    }
+    if (r.pm_ok) {
+      snprintf(moved_value, sizeof(moved_value), "%d", static_cast<int>(r.pm25 + 0.5f));
+    }
+  }
+  if (moved >= 0) {
+    labels[3] = moved_label;
+    values[3] = moved_value;
+    const int mx = 3 * (cell_w + kGap);
+    set_figure_rect(moved, mx, y + kHeaderH, W - mx, H - y - kHeaderH);
+  }
   if (s_state.settings.dark) {
     box(0, y, W, 2); // top edge of the strip; light theme has the header bars
   }
@@ -307,22 +339,90 @@ void figure_column(int x, int y, int w, int h, const char *label, const char *un
   text_centre(cx, y + h - 3, v);
 }
 
+// Summary slot of the GO IAQS score (see goiaqs_summary_slot), -1 unless
+// the LED bar shows GO IAQS and there is a score; *score receives it.
+int summary_iaqs(const Readings &r, int *score) {
+  *score = -1;
+  if (s_state.settings.led_mode != kLedModeGoIaqs) {
+    s_iaqs_slot = -1;
+    return -1;
+  }
+  const int subs[2] = {r.pm_ok ? ui_model::goiaqs_pm25(r.pm25) : -1,
+                       r.co2_ok ? ui_model::goiaqs_co2(r.co2) : -1};
+  *score = ui_model::goiaqs_score(subs, 2);
+  s_iaqs_slot = *score >= 0 ? ui_model::goiaqs_summary_slot(subs[0], subs[1], s_iaqs_slot) : -1;
+  return s_iaqs_slot;
+}
+
+// Category of a score in capitals ("MODERATE").
+void iaqs_category_text(char *out, size_t n, int score) {
+  const char *cat = ui_model::goiaqs_category(score);
+  size_t i = 0;
+  for (; cat[i] != '\0' && i + 1 < n; ++i) {
+    out[i] = (cat[i] >= 'a' && cat[i] <= 'z') ? static_cast<char>(cat[i] - 32) : cat[i];
+  }
+  out[i] = '\0';
+}
+
+// GO IAQS score (38 px) followed by its letter in 24 px, "6(B)", centred on
+// cx with the baseline at base.
+void iaqs_figure(int cx, int base, int score) {
+  char v[12];
+  snprintf(v, sizeof(v), "%d", score);
+  char letter[4];
+  snprintf(letter, sizeof(letter), "(%c)", ui_model::goiaqs_letter(score));
+  u8g2_SetFont(g(), u8g2_font_logisoso24_tr);
+  const int letter_w = text_w(letter);
+  u8g2_SetFont(g(), u8g2_font_logisoso38_tn);
+  const int v_w = text_w(v);
+  const int x = cx - (v_w + 2 + letter_w) / 2;
+  text(x, base, v);
+  u8g2_SetFont(g(), u8g2_font_logisoso24_tr);
+  text(x + v_w + 2, base, letter);
+}
+
+// GO IAQS column on Summary, laid out like figure_column: the category in
+// place of the name in the header, the score and letter below.
+void iaqs_column(int x, int y, int w, int h, int score) {
+  header_bar(x, y, w, kColumnHeaderH);
+  char cat[16];
+  iaqs_category_text(cat, sizeof(cat), score);
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
+  text(x + 4, y + 17, cat);
+  u8g2_SetDrawColor(g(), 1);
+  iaqs_figure(x + w / 2, y + h - 3, score);
+}
+
 // Summary: view marks row, CO2 and PM2.5 side by side with equal weight,
 // then the five other readings. Levels and advice live on the glance views.
+// While the LED bar shows GO IAQS, the score takes the column of the better
+// reading, which moves to the strip in place of VOC and NOx.
 void draw_summary(const Readings &r) {
   constexpr int kFiguresY = kHomeTop;
   constexpr int kFiguresH = 62;
   home_header();
 
+  int score = -1;
+  const int slot = summary_iaqs(r, &score);
   const int half = (W - 2) / 2;
-  set_figure_rect(0, 0, kFiguresY + kColumnHeaderH, half, kFiguresH - kColumnHeaderH);
-  set_figure_rect(1, half + 2, kFiguresY + kColumnHeaderH, W - half - 2,
-                  kFiguresH - kColumnHeaderH);
-  figure_column(0, kFiguresY, half, kFiguresH, "CO2", "ppm", r.co2_present, r.co2_ok, r.co2);
-  figure_column(half + 2, kFiguresY, W - half - 2, kFiguresH, "PM2.5", kUgm3, r.pm_present, r.pm_ok,
-                static_cast<int>(r.pm25 + 0.5f));
+  const int col_x[2] = {0, half + 2};
+  const int col_w[2] = {half, W - half - 2};
+  for (int i = 0; i < 2; ++i) {
+    if (i == slot) {
+      iaqs_column(col_x[i], kFiguresY, col_w[i], kFiguresH, score);
+      continue;
+    }
+    set_figure_rect(i, col_x[i], kFiguresY + kColumnHeaderH, col_w[i], kFiguresH - kColumnHeaderH);
+    if (i == 0) {
+      figure_column(col_x[i], kFiguresY, col_w[i], kFiguresH, "CO2", "ppm", r.co2_present,
+                    r.co2_ok, r.co2);
+    } else {
+      figure_column(col_x[i], kFiguresY, col_w[i], kFiguresH, "PM2.5", kUgm3, r.pm_present,
+                    r.pm_ok, static_cast<int>(r.pm25 + 0.5f));
+    }
+  }
   box(half, kFiguresY + kColumnHeaderH, 2, kFiguresH - kColumnHeaderH);
-  reading_strip(kFiguresY + kFiguresH + 1, r, s_state.settings.fahrenheit);
+  reading_strip(kFiguresY + kFiguresH + 1, r, s_state.settings.fahrenheit, slot);
 }
 
 // One reading, large enough to read across the room: name (Logisoso) and unit
@@ -618,7 +718,10 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
 // span at the top left, the current value and unit at the top right, a 3 px
 // line with its highest and lowest points marked and labelled, a dashed line
 // at `limit` (the GO IAQS Good limit; NAN for none) when it falls inside the
-// plotted range, and only the span start and "now" under the plot.
+// plotted range, a dotted line at the span's average, and only the span start
+// and "now" under the plot. The limit and average figures sit in a gutter at
+// the left, so the plot never runs under them. A flat line gets no marks and
+// no average.
 void draw_trend_minimal(const char *label, const char *unit, const char *current, const Trend &t,
                         float step, float limit, bool temperature = false, float scale = 1.0f,
                         float offset = 0.0f) {
@@ -637,12 +740,11 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
   u8g2_SetFont(g(), u8g2_font_helvB08_tf);
   text_right(W - M - current_w - 4, kNameBase + 6, unit);
 
-  constexpr int kX0 = M + 2;
   constexpr int kX1 = W - M - 3;
   constexpr int kY0 = kNameBase + 18;
   constexpr int kY1 = 106;
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text(kX0, H - 2, kSpanAxes[span].labels[0]);
+  text(M + 2, H - 2, kSpanAxes[span].labels[0]);
   text_right(kX1, H - 2, "now");
 
   float lo = 0;
@@ -657,21 +759,64 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
   float axis_lo = 0;
   float axis_hi = 0;
   trend_axis(lo, hi, step, axis_lo, axis_hi);
-  const float x_step = static_cast<float>(kX1 - kX0) / (Trend::kPoints - 1);
   const float y_scale = static_cast<float>(kY1 - kY0) / (axis_hi - axis_lo);
   auto y_of = [&](float v) { return kY1 - static_cast<int>((v - axis_lo) * y_scale + 0.5f); };
 
-  if (!std::isnan(limit) && limit > axis_lo && limit < axis_hi) {
-    const int y = y_of(limit);
-    for (int x = kX0; x <= kX1; x += 6) {
-      u8g2_DrawHLine(g(), x, y, 3);
+  // Average and range of the points shown.
+  const int n = t.size();
+  float sum = 0, v_min = 0, v_max = 0;
+  int count = 0;
+  for (int i = 0; i < n; ++i) {
+    float v;
+    if (!t.at(i, v)) {
+      continue;
     }
-    char lim[12];
-    format_plot_value(lim, sizeof(lim), limit, temperature);
-    text(kX0, y - 2, lim);
+    v = v * scale + offset;
+    v_min = count == 0 || v < v_min ? v : v_min;
+    v_max = count == 0 || v > v_max ? v : v_max;
+    sum += v;
+    ++count;
+  }
+  const bool flat = count == 0 || v_max - v_min < step / 2;
+  const bool show_limit = !std::isnan(limit) && limit > axis_lo && limit < axis_hi;
+  const float avg = count > 0 ? sum / count : 0;
+  char lim_s[12] = "";
+  char avg_s[12] = "";
+  if (show_limit) {
+    format_plot_value(lim_s, sizeof(lim_s), limit, temperature);
+  }
+  if (!flat) {
+    format_plot_value(avg_s, sizeof(avg_s), avg, temperature);
   }
 
-  const int n = t.size();
+  // Left gutter as wide as the widest figure in it.
+  const int gutter_w = text_w(lim_s) > text_w(avg_s) ? text_w(lim_s) : text_w(avg_s);
+  const int x0 = gutter_w > 0 ? M + gutter_w + 6 : M + 2;
+  const float x_step = static_cast<float>(kX1 - x0) / (Trend::kPoints - 1);
+
+  // Figures centred on their line; the average moves away from the limit when
+  // the two would touch.
+  constexpr int kHalfText = 4;
+  constexpr int kTextH = 10;
+  const int lim_y = show_limit ? y_of(limit) : 0;
+  if (show_limit) {
+    for (int x = x0; x <= kX1; x += 6) {
+      u8g2_DrawHLine(g(), x, lim_y, 3);
+    }
+    text(M, lim_y + kHalfText, lim_s);
+  }
+  if (!flat) {
+    const int y = y_of(avg);
+    for (int x = x0; x <= kX1; x += 3) {
+      u8g2_DrawPixel(g(), x, y);
+    }
+    int base = y + kHalfText;
+    if (show_limit && (y > lim_y ? y - lim_y : lim_y - y) < kTextH) {
+      base = y < lim_y ? lim_y + kHalfText - kTextH : lim_y + kHalfText + kTextH;
+    }
+    text(M, base, avg_s);
+  }
+
   bool have_prev = false;
   int px = 0, py = 0;
   int max_x = -1, max_y = 0, min_x = -1, min_y = 0;
@@ -702,7 +847,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     px = x;
     py = y;
   }
-  if (max_x < 0 || max_v - min_v < step / 2) {
+  if (max_x < 0 || flat) {
     return; // flat line: the current value says it all
   }
   auto mark = [&](int x, int y, float v, bool above) {
@@ -711,7 +856,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     format_plot_value(s, sizeof(s), v, temperature);
     const int w = text_w(s);
     int lx = x - w / 2;
-    lx = lx < kX0 ? kX0 : (lx + w > kX1 ? kX1 - w : lx);
+    lx = lx < x0 ? x0 : (lx + w > kX1 ? kX1 - w : lx);
     const int base = above ? (y - 6 < kY0 ? y + 13 : y - 6) : (y + 13 > 112 ? y - 6 : y + 13);
     text(lx, base, s);
   };
@@ -767,8 +912,10 @@ void drop_icon(int cx, int base) {
 
 // Minimal summary: no bars or grid. CO2 and PM2.5 as large figures under a
 // small name and unit at the left of each half, the figure centred in its half,
-// a thin rule, then temperature, humidity and pressure with units only, and VOC over NOx in small type (they have no unit), spread
-// evenly across one row.
+// a thin rule, then temperature, humidity and pressure with units only, and
+// VOC over NOx in small type (they have no unit), spread evenly across one
+// row. While the LED bar shows GO IAQS, the score takes the half of the
+// better reading, which moves to the row in place of VOC and NOx.
 void draw_summary_minimal(const Readings &r) {
   home_header();
   constexpr int kNameBase = kHomeTop + 13;
@@ -776,6 +923,8 @@ void draw_summary_minimal(const Readings &r) {
   constexpr int kRuleY = kFigureBase + 8;
   constexpr int kRowBase = H - 9;
   const int half = W / 2;
+  int score = -1;
+  const int slot = summary_iaqs(r, &score);
 
   const struct {
     int cx;
@@ -793,6 +942,14 @@ void draw_summary_minimal(const Readings &r) {
     const auto &f = figures[i];
     const int col_x = i == 0 ? 0 : half;
     const int col_w = i == 0 ? half : W - half;
+    if (i == slot) {
+      char cat[16];
+      iaqs_category_text(cat, sizeof(cat), score);
+      u8g2_SetFont(g(), u8g2_font_helvB10_tr);
+      text(col_x + M, kNameBase, cat);
+      iaqs_figure(f.cx, kFigureBase, score);
+      continue;
+    }
     set_figure_rect(i, col_x, kNameBase + 2, col_w, kRuleY - kNameBase - 3);
     // Name and unit at the left of the column.
     u8g2_SetFont(g(), u8g2_font_helvB10_tr);
@@ -832,19 +989,27 @@ void draw_summary_minimal(const Readings &r) {
   if (r.nox_ok) {
     snprintf(nox, sizeof(nox), "%d", r.nox);
   }
-  // Temperature, humidity (drop icon in front) and pressure: value, then unit.
-  constexpr int kItems = 3;
+  // Temperature, humidity (drop icon in front) and pressure: value, then
+  // unit; then the reading the score moved here, or VOC over NOx.
+  char moved[16] = "-";
+  if (slot == 0 && r.co2_ok) {
+    snprintf(moved, sizeof(moved), "%d", r.co2);
+  } else if (slot == 1 && r.pm_ok) {
+    snprintf(moved, sizeof(moved), "%d", static_cast<int>(r.pm25 + 0.5f));
+  }
+  const int kItems = slot >= 0 ? 4 : 3;
   constexpr int kDropW = 9;
   const struct {
     const char *value;
     const char *unit;
     bool drop;
-  } items[kItems] = {
+  } items[4] = {
       {t, fahrenheit ? kDegF : kDegC, false},
       {rh, "%", true},
       {hpa, "hPa", false},
+      {moved, slot == 0 ? "ppm" : kUgm3, false},
   };
-  int widths[kItems];
+  int widths[4];
   int total = 0;
   for (int i = 0; i < kItems; ++i) {
     u8g2_SetFont(g(), u8g2_font_helvB08_tf);
@@ -857,14 +1022,18 @@ void draw_summary_minimal(const Readings &r) {
 
   // VOC over NOx: names left, values right-aligned so the digits line up.
   constexpr int kGasLineH = 10;
-  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  const int gas_name_w = text_w("VOC") > text_w("NOx") ? text_w("VOC") : text_w("NOx");
-  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-  const int gas_value_w = text_w(voc) > text_w(nox) ? text_w(voc) : text_w(nox);
-  const int gas_w = gas_name_w + 4 + gas_value_w;
-  total += gas_w;
+  int gas_w = 0;
+  if (slot < 0) {
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+    const int gas_name_w = text_w("VOC") > text_w("NOx") ? text_w("VOC") : text_w("NOx");
+    u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+    const int gas_value_w = text_w(voc) > text_w(nox) ? text_w(voc) : text_w(nox);
+    gas_w = gas_name_w + 4 + gas_value_w;
+    total += gas_w;
+  }
 
-  const int gap = (W - 2 * M - total) / kItems;
+  // Four groups either way: three gaps.
+  const int gap = (W - 2 * M - total) / 3;
   int x = M;
   for (int i = 0; i < kItems; ++i) {
     int cx = x;
@@ -877,7 +1046,13 @@ void draw_summary_minimal(const Readings &r) {
     cx += text_w(items[i].value) + 1;
     u8g2_SetFont(g(), u8g2_font_helvB08_tf);
     text(cx, kRowBase, items[i].unit);
+    if (i == 3) {
+      set_figure_rect(slot, x - 2, kRuleY + 2, widths[i] + 4, H - kRuleY - 2);
+    }
     x += widths[i] + gap;
+  }
+  if (slot >= 0) {
+    return;
   }
   const int gas_x = W - M - gas_w;
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
@@ -1127,7 +1302,10 @@ void draw_score_minimal(const Readings &r) {
 
 void draw_home(const Readings &r) {
   const int span = s_state.settings.span_idx % kSpanCount;
-  switch (s_state.view) {
+  const ui_model::View view = ui_model::view_shown(s_state.view, s_state.settings)
+                                  ? s_state.view
+                                  : ui_model::View::Summary;
+  switch (view) {
   case ui_model::View::Score:
     if (s_state.settings.minimal) {
       draw_score_minimal(r);
