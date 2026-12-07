@@ -17,10 +17,20 @@ using namespace ui_model;
 
 namespace {
 
+// Settings with `item` in the centre, in the carousel that holds it (the main
+// one for Back).
 State in_settings(Item item) {
   State s;
   s.screen = Screen::Settings;
-  s.item = static_cast<int>(item);
+  for (Group group : {Group::Display, Group::Network, Group::Maintenance, Group::Main}) {
+    s.group = group;
+    for (int i = 0; i < item_count(s); ++i) {
+      if (item_at(s, i) == item) {
+        s.item = i;
+        return s;
+      }
+    }
+  }
   return s;
 }
 
@@ -28,6 +38,7 @@ State in_settings(Item item) {
 
 TEST_CASE("Home: left and right step through the views and wrap around") {
   State s;
+  s.settings.led_mode = kLedModeGoIaqs;
   REQUIRE(handle(s, Input::Right).redraw == Redraw::Fast);
   REQUIRE(s.view == View::Score);
   handle(s, Input::Right);
@@ -51,23 +62,22 @@ TEST_CASE("Home: left and right step through the views and wrap around") {
   REQUIRE(s.screen == Screen::Home);
 }
 
-TEST_CASE("Home: Score is skipped while the LED bar shows GO IAQS") {
-  State s;
-  s.settings.led_mode = kLedModeGoIaqs;
+TEST_CASE("Home: Score is only there while the LED bar shows GO IAQS") {
+  State s; // LED bar on CO2
   handle(s, Input::Right);
   REQUIRE(s.view == View::Co2);
   handle(s, Input::Left);
   REQUIRE(s.view == View::Summary);
   REQUIRE_FALSE(view_shown(View::Score, s.settings));
-  s.settings.led_mode = kLedModePm25;
+  s.settings.led_mode = kLedModeGoIaqs;
   REQUIRE(view_shown(View::Score, s.settings));
 
-  // Switching the LED bar to GO IAQS while Score is current goes back to Summary.
+  // Switching the LED bar away from GO IAQS while Score is current goes back to Summary.
   s = in_settings(Item::LedBar);
   s.view = View::Score;
-  s.settings.led_mode = kLedModePm25;
+  s.settings.led_mode = kLedModeGoIaqs;
   handle(s, Input::Middle);
-  REQUIRE(s.settings.led_mode == kLedModeGoIaqs);
+  REQUIRE(s.settings.led_mode == kLedModeOff);
   REQUIRE(s.view == View::Summary);
 }
 
@@ -78,7 +88,7 @@ TEST_CASE("Home: middle opens Settings at Exit; Exit returns to the same view") 
   const Result r = handle(s, Input::Middle);
   REQUIRE(r.redraw == Redraw::Fast);
   REQUIRE(s.screen == Screen::Settings);
-  REQUIRE(s.item == static_cast<int>(Item::Exit));
+  REQUIRE(item_at(s, s.item) == Item::Exit);
 
   handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::Home);
@@ -88,15 +98,71 @@ TEST_CASE("Home: middle opens Settings at Exit; Exit returns to the same view") 
 TEST_CASE("Settings carousel wraps around in both directions") {
   State s = in_settings(Item::Exit);
   REQUIRE(handle(s, Input::Left).redraw == Redraw::Partial);
-  REQUIRE(s.item == kItemCount - 1);
+  REQUIRE(s.item == kMainCount - 1);
   REQUIRE(handle(s, Input::Right).redraw == Redraw::Partial);
   REQUIRE(s.item == 0);
-  for (int i = 0; i < kItemCount; ++i) {
+  for (int i = 0; i < kMainCount; ++i) {
     handle(s, Input::Right);
   }
   REQUIRE(s.item == 0);
-  REQUIRE(wrap(0, -1) == kItemCount - 1);
-  REQUIRE(wrap(kItemCount - 1, 1) == 0);
+  REQUIRE(wrap(0, -1, kMainCount) == kMainCount - 1);
+  REQUIRE(wrap(kMainCount - 1, 1, kMainCount) == 0);
+}
+
+TEST_CASE("Display, Network and Maintenance open their own carousels; Back returns") {
+  State l = in_settings(Item::Display);
+  REQUIRE(l.group == Group::Main);
+  handle(l, Input::Middle);
+  REQUIRE(l.group == Group::Display);
+  REQUIRE(std::strcmp(group_title(l), "Display") == 0);
+  REQUIRE(item_count(l) == kDisplayCount);
+  REQUIRE(item_at(l, 1) == Item::Theme);
+  REQUIRE(std::strlen(item_value(Item::Display, l.settings)) == 0); // name only
+  handle(l, Input::Middle); // Back
+  REQUIRE(l.group == Group::Main);
+  REQUIRE(item_at(l, l.item) == Item::Display);
+
+  State s = in_settings(Item::Network);
+  REQUIRE(s.group == Group::Main);
+  REQUIRE(handle(s, Input::Middle).redraw == Redraw::Fast);
+  REQUIRE(s.group == Group::Network);
+  REQUIRE(std::strcmp(group_title(s), "Network") == 0);
+  REQUIRE(s.item == 0);
+  REQUIRE(item_at(s, s.item) == Item::Back);
+  REQUIRE(std::strcmp(item_name(Item::Back), "Settings") == 0); // drawn after a left chevron
+  REQUIRE(std::strlen(item_value(Item::Back, s.settings)) == 0);
+  handle(s, Input::Left);
+  REQUIRE(s.item == kNetworkCount - 1);
+  REQUIRE(item_at(s, s.item) == Item::Cloud);
+  handle(s, Input::Right);
+  handle(s, Input::Middle); // Back
+  REQUIRE(s.group == Group::Main);
+  REQUIRE(item_at(s, s.item) == Item::Network);
+
+  s = in_settings(Item::Maintenance);
+  handle(s, Input::Middle);
+  REQUIRE(s.group == Group::Maintenance);
+  REQUIRE(std::strcmp(group_title(s), "Maintenance") == 0);
+  handle(s, Input::Middle); // Back
+  REQUIRE(item_at(s, s.item) == Item::Maintenance);
+
+  // A page opened from a group returns to it.
+  s = in_settings(Item::Cloud);
+  REQUIRE(s.group == Group::Network);
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Confirm);
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Settings);
+  REQUIRE(s.group == Group::Network);
+
+  // Home opens the main carousel again.
+  s = in_settings(Item::TouchTest);
+  REQUIRE(s.group == Group::Maintenance);
+  handle(s, Input::Hold);
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Settings);
+  REQUIRE(s.group == Group::Main);
+  REQUIRE(s.item == 0);
 }
 
 TEST_CASE("Middle on Exit returns Home without changing settings") {
@@ -130,9 +196,25 @@ TEST_CASE("Middle cycles the centre value and reports a change") {
 
 TEST_CASE("Changing the theme asks for a full refresh") {
   State s = in_settings(Item::Theme);
+  REQUIRE(std::strcmp(item_value(Item::Theme, s.settings), "Light") == 0);
   const Result r = handle(s, Input::Middle);
   REQUIRE(s.settings.dark);
   REQUIRE(r.redraw == Redraw::Full);
+  REQUIRE(std::strcmp(item_value(Item::Theme, s.settings), "Dark") == 0);
+}
+
+TEST_CASE("Layout toggles Full and Simple after a Confirm page") {
+  State s = in_settings(Item::Layout);
+  REQUIRE(std::strcmp(item_name(Item::Layout), "Layout") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Full") == 0);
+  handle(s, Input::Middle); // Confirm page
+  REQUIRE(std::strcmp(confirm_question(Item::Layout, s.settings), "Switch to Simple layout?") == 0);
+  handle(s, Input::Right);
+  const Result r = handle(s, Input::Middle);
+  REQUIRE(r.settings_changed);
+  REQUIRE(r.redraw == Redraw::Fast);
+  REQUIRE(s.settings.minimal);
+  REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Simple") == 0);
 }
 
 TEST_CASE("Levels follow the LED bar ranges, upper limits inclusive") {
@@ -387,7 +469,7 @@ TEST_CASE("LED bar items cycle mode and brightness") {
 
 TEST_CASE("Alert item toggles On and Off, starting On") {
   State s = in_settings(Item::Alert);
-  REQUIRE(std::strcmp(item_name(Item::Alert), "Alert") == 0);
+  REQUIRE(std::strcmp(item_name(Item::Alert), "Unhealthy alert") == 0);
   REQUIRE(std::strcmp(item_value(Item::Alert, s.settings), "On") == 0);
   Result r = handle(s, Input::Middle);
   REQUIRE(r.settings_changed);
@@ -398,7 +480,7 @@ TEST_CASE("Alert item toggles On and Off, starting On") {
 }
 
 TEST_CASE("Refresh item is named Display Refresh") {
-  REQUIRE(std::strcmp(item_name(Item::Refresh), "Display Refresh") == 0);
+  REQUIRE(std::strcmp(item_name(Item::Refresh), "Update every") == 0);
 }
 
 TEST_CASE("Temperature keeps one decimal only while it fits the cell") {
@@ -421,7 +503,7 @@ TEST_CASE("Temperature keeps one decimal only while it fits the cell") {
 
 TEST_CASE("Plot span cycles 1 h, 24 h, 7 d and starts at 24 h") {
   State s = in_settings(Item::PlotSpan);
-  REQUIRE(std::strcmp(item_name(Item::PlotSpan), "Plot span") == 0);
+  REQUIRE(std::strcmp(item_name(Item::PlotSpan), "Graph range") == 0);
   REQUIRE(std::strcmp(item_value(Item::PlotSpan, s.settings), "24 h") == 0);
   for (const char *expected : {"7 d", "1 h", "24 h"}) {
     const Result r = handle(s, Input::Middle);
@@ -458,23 +540,6 @@ TEST_CASE("Sensor status names every sensor that is missing or not reading") {
   r = Readings{};
   sensor_status(out, sizeof(out), r);
   REQUIRE(std::strcmp(out, "Check CO2, PM2.5, T/RH, VOC, hPa") == 0);
-}
-
-TEST_CASE("Layout toggles Full and Minimal and repaints the whole screen") {
-  State s = in_settings(Item::Layout);
-  REQUIRE(std::strcmp(item_name(Item::Layout), "Layout") == 0);
-  REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Full") == 0);
-  Result r = handle(s, Input::Middle); // Confirm page
-  handle(s, Input::Right);
-  r = handle(s, Input::Middle);
-  REQUIRE(r.settings_changed);
-  REQUIRE(r.redraw == Redraw::Fast);
-  REQUIRE(s.settings.minimal);
-  REQUIRE(std::strcmp(item_value(Item::Layout, s.settings), "Minimal") == 0);
-  handle(s, Input::Middle);
-  handle(s, Input::Right);
-  handle(s, Input::Middle);
-  REQUIRE_FALSE(s.settings.minimal);
 }
 
 TEST_CASE("Faces follow the LED colour of each level") {
@@ -579,7 +644,7 @@ TEST_CASE("WiFi setup opens over BLE; left / right switch, middle goes back") {
 
   r = handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::Settings);
-  REQUIRE(s.item == static_cast<int>(Item::WifiSetup));
+  REQUIRE(item_at(s, s.item) == Item::WifiSetup);
   REQUIRE(r.close_portal);
   REQUIRE_FALSE(r.switch_portal);
   REQUIRE(r.redraw == Redraw::Fast);
@@ -597,7 +662,8 @@ TEST_CASE("Connection Offline turns WiFi off and asks for a restart") {
   REQUIRE(r.restart);
   REQUIRE(std::strcmp(item_value(Item::Wifi, s.settings), "Offline") == 0);
 
-  s.item = static_cast<int>(Item::WifiSetup);
+  s = in_settings(Item::WifiSetup);
+  s.settings.offline = true;
   handle(s, Input::Middle);
   r = handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::WifiSetup);
@@ -609,14 +675,14 @@ TEST_CASE("Connection Offline turns WiFi off and asks for a restart") {
 TEST_CASE("Cloud toggles without a restart and starts on") {
   State s = in_settings(Item::Cloud);
   REQUIRE(std::strcmp(item_name(Item::Cloud), "Cloud") == 0);
-  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "Enable") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "On") == 0);
   handle(s, Input::Middle);
   handle(s, Input::Right);
   const Result r = handle(s, Input::Middle);
   REQUIRE_FALSE(s.settings.cloud);
   REQUIRE(r.settings_changed);
   REQUIRE_FALSE(r.restart);
-  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "Disable") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Cloud, s.settings), "Off") == 0);
 }
 
 TEST_CASE("WiFi, Cloud and Layout ask on a Confirm page; No is the default") {
@@ -641,7 +707,7 @@ TEST_CASE("WiFi, Cloud and Layout ask on a Confirm page; No is the default") {
 
     r = handle(s, Input::Middle); // No
     REQUIRE(s.screen == Screen::Settings);
-    REQUIRE(s.item == static_cast<int>(item));
+    REQUIRE(item_at(s, s.item) == item);
     REQUIRE_FALSE(r.settings_changed);
     REQUIRE_FALSE(r.restart);
     REQUIRE(s.settings.offline == before.offline);
@@ -665,9 +731,9 @@ TEST_CASE("Confirm questions follow the current value") {
 
 TEST_CASE("Hold goes back to Home from every page") {
   State s;
-  REQUIRE(handle(s, Input::Hold).redraw == Redraw::None);
+  REQUIRE(handle(s, Input::Hold).redraw == Redraw::Full); // a full refresh on Home
   s.view = View::Pm25;
-  REQUIRE(handle(s, Input::Hold).redraw == Redraw::Fast);
+  REQUIRE(handle(s, Input::Hold).redraw == Redraw::Full);
   REQUIRE(s.screen == Screen::Home);
   REQUIRE(s.view == View::Summary);
 
@@ -754,4 +820,73 @@ TEST_CASE("GO IAQS takes the Summary slot of the better reading") {
   REQUIRE(goiaqs_summary_slot(6, 6, -1) == 1);  // tie, no previous: PM2.5
   REQUIRE(goiaqs_summary_slot(6, 6, 0) == 0);   // tie keeps the previous slot
   REQUIRE(goiaqs_summary_slot(6, 6, 1) == 1);
+}
+
+TEST_CASE("CO2 calibration and Firmware update confirm, then open the Status page") {
+  for (Item item : {Item::Co2Calibration, Item::FirmwareUpdate}) {
+    State s = in_settings(item);
+    handle(s, Input::Middle);
+    REQUIRE(s.screen == Screen::Confirm);
+    Result r = handle(s, Input::Middle); // No is chosen first
+    REQUIRE(s.screen == Screen::Settings);
+    REQUIRE_FALSE(r.start_calibration);
+    REQUIRE_FALSE(r.start_update);
+
+    handle(s, Input::Middle);
+    handle(s, Input::Right);
+    r = handle(s, Input::Middle);
+    REQUIRE(s.screen == Screen::Status);
+    REQUIRE(s.status_item == item);
+    REQUIRE(r.start_calibration == (item == Item::Co2Calibration));
+    REQUIRE(r.start_update == (item == Item::FirmwareUpdate));
+    REQUIRE_FALSE(r.settings_changed);
+
+    r = handle(s, Input::Left); // ignored on the Status page
+    REQUIRE(s.screen == Screen::Status);
+    REQUIRE(r.redraw == Redraw::None);
+    handle(s, Input::Middle);
+    REQUIRE(s.screen == Screen::Settings);
+  }
+}
+
+TEST_CASE("Factory reset asks first, then resets") {
+  State s = in_settings(Item::FactoryReset);
+  REQUIRE(s.group == Group::Maintenance);
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Confirm);
+  REQUIRE(std::strcmp(confirm_question(Item::FactoryReset, s.settings), "Factory reset?") == 0);
+  REQUIRE(std::strlen(item_value(Item::FactoryReset, s.settings)) == 0); // name only, as Exit
+  REQUIRE(std::strlen(item_value(Item::Exit, s.settings)) == 0);
+  handle(s, Input::Right);
+  const Result r = handle(s, Input::Middle);
+  REQUIRE(r.factory_reset);
+}
+
+TEST_CASE("Touch test counts each pad; Hold returns to Settings") {
+  State s = in_settings(Item::TouchTest);
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::TouchTest);
+  handle(s, Input::Left);
+  handle(s, Input::Middle);
+  handle(s, Input::Middle);
+  const Result r = handle(s, Input::Right);
+  REQUIRE(r.redraw == Redraw::Partial);
+  REQUIRE(s.touch_counts[0] == 1);
+  REQUIRE(s.touch_counts[1] == 2);
+  REQUIRE(s.touch_counts[2] == 1);
+  handle(s, Input::Hold);
+  REQUIRE(s.screen == Screen::Settings);
+  handle(s, Input::Middle); // opens again with the counts cleared
+  REQUIRE(s.touch_counts[1] == 0);
+}
+
+TEST_CASE("Pad LEDs cycle the timeout") {
+  Result r;
+  State s = in_settings(Item::PadLeds);
+  REQUIRE(std::strcmp(item_value(Item::PadLeds, s.settings), "Always on") == 0);
+  for (const char *expected : {"10 s", "30 s", "60 s", "Always on"}) {
+    r = handle(s, Input::Middle);
+    REQUIRE(r.settings_changed);
+    REQUIRE(std::strcmp(item_value(Item::PadLeds, s.settings), expected) == 0);
+  }
 }

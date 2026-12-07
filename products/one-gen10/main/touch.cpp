@@ -7,12 +7,14 @@
 
 #include "touch.h"
 
+#include <atomic>
 #include <initializer_list>
 
 #include "esp_log.h"
 #include "freertos/task.h"
 
 #include "board_config.h"
+#include "native_gpio.h"
 
 static constexpr const char *TAG = "touch";
 
@@ -33,8 +35,9 @@ constexpr uint8_t kRegProductId = 0xFD;
 // CAP1133 only: one LED driver per pad.
 constexpr uint8_t kRegLedLinking = 0x72;    // LED follows its pad's touch state
 constexpr uint8_t kRegLedPolarity = 0x73;   // non-inverted: lit at rest, dark when touched
-constexpr uint8_t kRegLedDirectDuty = 0x93; // max / min duty of a linked LED
-constexpr uint8_t kLedDutyFull = 0xF0;      // fully on and fully off
+constexpr uint8_t kRegLedOutput = 0x74;     // drive of an unlinked LED
+constexpr uint8_t kRegLedDirectDuty = 0x93; // max / min duty of the Direct behaviour
+constexpr uint8_t kLedDutyFull = 0xF0;      // max 100%, min 0%
 
 constexpr uint8_t kMainControlInt = 0x01;
 constexpr uint8_t kMainControlGainMask = 0xC0;
@@ -54,6 +57,9 @@ constexpr uint32_t kTaskStack = 3072;
 
 i2c_master_dev_handle_t s_dev = nullptr;
 QueueHandle_t s_queue = nullptr;
+bool s_leds = false; // CAP1133 pad LEDs configured
+bool s_button = false;
+std::atomic<uint32_t> s_led_timeout_ms{0};
 
 bool read_reg(uint8_t reg, uint8_t &value) {
   return i2c_master_transmit_receive(s_dev, &reg, 1, &value, 1, kI2cTimeoutMs) == ESP_OK;
@@ -88,12 +94,79 @@ bool configure() {
 // and dark under a finger, at full brightness.
 bool configure_leds() {
   return write_reg(kRegLedLinking, kPadMask) && write_reg(kRegLedPolarity, kPadMask) &&
-         write_reg(kRegLedDirectDuty, kLedDutyFull);
+         write_reg(kRegLedOutput, 0x00) && write_reg(kRegLedDirectDuty, kLedDutyFull);
+}
+
+// Dark: with non-inverted polarity the idle LED is off only for the min duty
+// share of the time (77% at most), so the LEDs are unlinked and driven
+// actuated, which is off for the max duty (100%). Lit: linked again.
+bool set_leds_dark(bool dark) {
+  if (dark) {
+    return write_reg(kRegLedOutput, kPadMask) && write_reg(kRegLedLinking, 0x00);
+  }
+  return write_reg(kRegLedLinking, kPadMask) && write_reg(kRegLedOutput, 0x00);
+}
+
+void send(Pad pad) { xQueueSend(s_queue, &pad, 0); }
+
+// Back button: ButtonArmed at kButtonArmMs, ButtonTick each second after it,
+// ButtonReset at kButtonResetMs, ButtonCancel when released after
+// ButtonArmed but before the reset.
+// Returns true while it is pressed.
+bool poll_button(uint32_t &held_ms) {
+  if (!s_button) {
+    return false;
+  }
+  const bool pressed = gpio::native::hal.get_level(board::kBackButtonGpio) == 0;
+  if (!pressed) {
+    if (held_ms >= board::kButtonArmMs && held_ms < board::kButtonResetMs) {
+      send(Pad::ButtonCancel);
+    }
+    held_ms = 0;
+    return false;
+  }
+  const uint32_t before = held_ms;
+  held_ms += board::kTouchPollMs;
+  if (before < board::kButtonArmMs && held_ms >= board::kButtonArmMs) {
+    send(Pad::ButtonArmed);
+  }
+  if (before < board::kButtonResetMs && held_ms >= board::kButtonResetMs) {
+    send(Pad::ButtonReset);
+  } else if (before >= board::kButtonArmMs && held_ms < board::kButtonResetMs &&
+             (before - board::kButtonArmMs) / 1000 != (held_ms - board::kButtonArmMs) / 1000) {
+    send(Pad::ButtonTick);
+  }
+  return true;
+}
+
+// Darkens the pad LEDs after the timeout without activity and lights them at
+// the next touch or button press.
+void update_leds(bool active, uint32_t &idle_ms, bool &dark) {
+  if (!s_leds) {
+    return;
+  }
+  const uint32_t timeout = s_led_timeout_ms.load();
+  if (active || timeout == 0) {
+    idle_ms = 0;
+    if (dark && set_leds_dark(false)) {
+      dark = false;
+      ESP_LOGI(TAG, "pad leds lit");
+    }
+    return;
+  }
+  idle_ms += board::kTouchPollMs;
+  if (!dark && idle_ms >= timeout && set_leds_dark(true)) {
+    dark = true;
+    ESP_LOGI(TAG, "pad leds dark");
+  }
 }
 
 // The input status bits latch until INT is cleared; a pad still touched sets
 // its bit again on the next sample.
 uint8_t read_pads() {
+  if (s_dev == nullptr) {
+    return 0;
+  }
   uint8_t status = 0;
   if (!read_reg(kRegInputStatus, status)) {
     return 0;
@@ -113,8 +186,13 @@ void touch_task(void *) {
   uint8_t previous = 0;
   uint32_t middle_ms = 0;
   bool hold_sent = false;
+  uint32_t button_ms = 0;
+  uint32_t idle_ms = 0;
+  bool dark = false;
   while (true) {
     const uint8_t pads = read_pads();
+    const bool button = poll_button(button_ms);
+    update_leds(pads != 0 || button, idle_ms, dark);
     const uint8_t pressed = pads & static_cast<uint8_t>(~previous);
     previous = pads;
     for (Pad pad : {Pad::Left, Pad::Right}) {
@@ -157,16 +235,26 @@ QueueHandle_t touch_start(i2c_master_bus_handle_t bus) {
     ESP_LOGE(TAG, "no touch controller at 0x%02x", board::kTouchAddr);
     i2c_master_bus_rm_device(s_dev);
     s_dev = nullptr;
+  } else {
+    const char *name = product == kProductCap1133   ? "CAP1133"
+                       : product == kProductCap1203 ? "CAP1203"
+                                                    : "unknown";
+    const bool configured = configure();
+    s_leds = product == kProductCap1133 && configure_leds();
+    ESP_LOGI(TAG, "controller %s (product id 0x%02x), configured=%d, pad leds=%d", name, product,
+             configured, s_leds);
+  }
+  s_button = gpio::native::hal.configure(board::kBackButtonGpio, gpio::Mode::Input,
+                                         gpio::PullMode::PullUp, gpio::InterruptType::Disabled);
+  ESP_LOGI(TAG, "back button on GPIO %d: %d", board::kBackButtonGpio, s_button);
+  s_queue = xQueueCreate(kQueueLength, sizeof(Pad));
+  if (s_queue == nullptr) {
     return nullptr;
   }
-  const char *name = product == kProductCap1133   ? "CAP1133"
-                     : product == kProductCap1203 ? "CAP1203"
-                                                  : "unknown";
-  const bool configured = configure();
-  const bool leds = product == kProductCap1133 && configure_leds();
-  ESP_LOGI(TAG, "controller %s (product id 0x%02x), configured=%d, pad leds=%d", name, product,
-           configured, leds);
-  s_queue = xQueueCreate(kQueueLength, sizeof(Pad));
   xTaskCreate(touch_task, "touch", kTaskStack, nullptr, 6, nullptr);
   return s_queue;
+}
+
+void touch_set_led_timeout(uint16_t seconds) {
+  s_led_timeout_ms = static_cast<uint32_t>(seconds) * 1000;
 }

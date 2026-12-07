@@ -7,9 +7,12 @@
 
 #include "sensors.h"
 
+#include <atomic>
+
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "esp_timer.h"
 #include "freertos/task.h"
 
 #include "ag_i2c.h"
@@ -31,12 +34,21 @@ static constexpr const char *TAG = "sensors";
 namespace {
 
 constexpr uint32_t kTaskStack = 6144;
+constexpr uint32_t kCalPollMs = 5000; // as SensorManager::calibrate_co2()
+constexpr int kCalPolls = 12;
+constexpr uint32_t kCalDelayMs = 60000; // from the request to the start
+// S8 automatic baseline calibration period: 8 days, the gen 9 default.
+constexpr int kAbcHours = 8 * 24;
 
 i2c_master_bus_handle_t s_bus = nullptr;
 SHT40 *s_sht = nullptr;
 SGP41 *s_sgp = nullptr;
 SPL07_003 *s_spl = nullptr;
 CO2Sensor *s_co2 = nullptr;
+S8 *s_s8 = nullptr; // s_co2 when it is an S88
+std::atomic<int64_t> s_cal_requested_us{0};
+std::atomic<int64_t> s_cal_started_us{0};
+std::atomic<CalState> s_cal_state{CalState::Idle};
 PMSensor *s_pm = nullptr;
 
 GasIndexAlgorithmParams s_voc_params;
@@ -78,6 +90,11 @@ CO2Sensor *find_co2() {
   }
   auto *s8 = new S8(*uart);
   if (s8->init()) {
+    s_s8 = s8;
+    // Writes only when the sensor holds another period.
+    if (!s8->set_abc_period(kAbcHours)) {
+      ESP_LOGW(TAG, "S8 ABC period not set");
+    }
     return s8;
   }
   delete s8;
@@ -202,6 +219,52 @@ void publish() {
            static_cast<double>(r.rh), r.th_ok, r.voc, r.nox, static_cast<double>(r.hpa), r.hpa_ok);
 }
 
+// Starts a requested calibration kCalDelayMs after the request and polls a running one
+// (polls < 0: none). The S88 driver has its own calibration calls; the S12 uses the CO2Sensor
+// ones.
+void run_calibration(uint32_t &since_poll_ms, int &polls) {
+  if (s_cal_state.load() == CalState::Waiting) {
+    const int64_t now = esp_timer_get_time();
+    if (now - s_cal_requested_us.load() < static_cast<int64_t>(kCalDelayMs) * 1000) {
+      return;
+    }
+    s_cal_started_us = now;
+    bool started = false;
+    if (s_s8 != nullptr) {
+      started = s_s8->set_baseline_calibration();
+    } else if (s_co2 != nullptr && s_co2->supports_calibration()) {
+      started = s_co2->do_baseline_calibration(400);
+    } else {
+      s_cal_state = CalState::NoSensor;
+      return;
+    }
+    s_cal_state = started ? CalState::Running : CalState::Failed;
+    since_poll_ms = 0;
+    polls = started ? 0 : -1;
+    ESP_LOGI(TAG, "CO2 calibration started: %d", started);
+    return;
+  }
+  if (polls < 0) {
+    return; // none started by this task
+  }
+  since_poll_ms += board::kSgpSampleMs;
+  if (since_poll_ms < kCalPollMs) {
+    return;
+  }
+  since_poll_ms = 0;
+  const bool done =
+      s_s8 != nullptr ? s_s8->is_baseline_calibration_done() : s_co2->is_baseline_calibration_done();
+  if (done) {
+    s_cal_state = CalState::Done;
+  } else if (++polls >= kCalPolls) {
+    s_cal_state = CalState::Failed;
+  }
+  if (s_cal_state.load() != CalState::Running) {
+    polls = -1;
+    ESP_LOGI(TAG, "CO2 calibration %s", done ? "done" : "timed out");
+  }
+}
+
 void sensor_task(void *) {
   detect();
   const float interval_s = board::kSgpSampleMs / 1000.0f;
@@ -210,8 +273,11 @@ void sensor_task(void *) {
   GasIndexAlgorithm_init_with_sampling_interval(&s_nox_params, GasIndexAlgorithm_ALGORITHM_TYPE_NOX,
                                                 interval_s);
   uint32_t since_publish_ms = board::kMeasureMs;
+  uint32_t since_cal_poll_ms = 0;
+  int cal_polls = -1;
   while (true) {
     sample_sgp41();
+    run_calibration(since_cal_poll_ms, cal_polls);
     if (since_publish_ms >= board::kMeasureMs) {
       since_publish_ms = 0;
       publish();
@@ -226,4 +292,32 @@ void sensor_task(void *) {
 void sensors_start(i2c_master_bus_handle_t bus) {
   s_bus = bus;
   xTaskCreate(sensor_task, "sensors", kTaskStack, nullptr, 4, nullptr);
+}
+
+void sensors_calibrate_co2() {
+  const CalState state = s_cal_state.load();
+  if (state == CalState::Waiting || state == CalState::Running) {
+    return;
+  }
+  if (s_s8 == nullptr && (s_co2 == nullptr || !s_co2->supports_calibration())) {
+    s_cal_state = CalState::NoSensor;
+    return;
+  }
+  s_cal_requested_us = esp_timer_get_time();
+  s_cal_state = CalState::Waiting;
+}
+
+CalState sensors_calibration_state() { return s_cal_state.load(); }
+
+int sensors_calibration_seconds_left() {
+  const CalState state = s_cal_state.load();
+  int64_t left_us = 0;
+  if (state == CalState::Waiting) {
+    left_us = static_cast<int64_t>(kCalDelayMs) * 1000 -
+              (esp_timer_get_time() - s_cal_requested_us.load());
+  } else if (state == CalState::Running) {
+    left_us = static_cast<int64_t>(kCalPolls) * kCalPollMs * 1000 -
+              (esp_timer_get_time() - s_cal_started_us.load());
+  }
+  return left_us > 0 ? static_cast<int>((left_us + 999999) / 1000000) : 0;
 }

@@ -23,6 +23,7 @@ struct Settings {
   uint8_t led_mode = 1;    // LED bar: index into kLedModeCount (Off, CO2, PM2.5, GO IAQS)
   uint8_t led_level = 2;   // LED bar brightness: index into kLedBrightness
   bool alert = true;       // air quality alert on Home
+  uint8_t pad_led_idx = 0; // pad LED timeout: index into kPadLedSeconds
 };
 
 // LED bar modes, in the order the Settings item cycles them.
@@ -37,6 +38,10 @@ inline constexpr uint8_t kLedModeCount = 4;
 inline constexpr uint8_t kLedLevelCount = 4;
 inline constexpr uint8_t kLedBrightness[kLedLevelCount] = {51, 128, 191, 255};
 
+// Pad LEDs go dark after this long without a touch; 0 keeps them lit.
+inline constexpr uint8_t kPadLedCount = 4;
+inline constexpr uint16_t kPadLedSeconds[kPadLedCount] = {0, 10, 30, 60};
+
 inline constexpr uint8_t kRefreshCount = 4;
 inline constexpr uint16_t kRefreshSeconds[kRefreshCount] = {5, 15, 30, 60};
 
@@ -47,5 +52,8 @@ inline constexpr uint32_t kSpanSeconds[kSpanCount] = {3600, 86400, 604800};
 // Loads the stored settings; defaults for any value not stored or out of range.
 Settings settings_load();
 void settings_save(const Settings &s);
+// Erases every stored setting (factory reset); the defaults apply after a
+// restart.
+void settings_erase();
 
 #endif // ONE_GEN10_SETTINGS_H

@@ -27,7 +27,9 @@
 #include "frontlight.h"
 #include "led_bar.h"
 #include "network.h"
+#include "ota.h"
 #include "readings.h"
+#include "sensors.h"
 #include "settings.h"
 #include "touch.h"
 #include "trend.h"
@@ -51,6 +53,8 @@ constexpr int kRuleY = 20;     // rule under the Settings and WiFi setup titles
 constexpr uint32_t kTaskStack = 6144;
 constexpr uint32_t kLedTaskStack = 3072;
 constexpr uint32_t kIdleWaitMs = 1000;
+// Shorter wait on the Status page, so its countdown shows every second.
+constexpr uint32_t kStatusWaitMs = 250;
 
 const char *const kDegC = "\xc2\xb0"
                           "C";
@@ -122,6 +126,23 @@ void triangle_right(int x, int base) {
   u8g2_DrawTriangle(g(), x, base - 8, x + 5, base - 4, x, base);
 }
 
+// Chevrons 2 px thick, h px tall, standing on `base`, kChevronW px wide.
+constexpr int kChevronW = 5;
+
+void chevron_right(int x, int base, int h) {
+  for (int dx = 0; dx < 2; ++dx) {
+    u8g2_DrawLine(g(), x + dx, base - h, x + dx + h / 2, base - h / 2);
+    u8g2_DrawLine(g(), x + dx + h / 2, base - h / 2, x + dx, base);
+  }
+}
+
+void chevron_left(int x, int base, int h) {
+  for (int dx = 0; dx < 2; ++dx) {
+    u8g2_DrawLine(g(), x + dx + h / 2, base - h, x + dx, base - h / 2);
+    u8g2_DrawLine(g(), x + dx, base - h / 2, x + dx + h / 2, base);
+  }
+}
+
 /* ------------------------------------------------------------------ Home */
 
 // Position of the current Home view, centred at the top: one 8 px outlined
@@ -152,16 +173,16 @@ void view_marks(int top) {
 
 constexpr int kHomeTop = 15; // first row below the rule
 
-// Connection icons for the Home top row, as on gen 9 (XBM, 14 px wide).
+// Connection icons for the Home top row (XBM, 14 px wide).
 constexpr int kNetIconW = 14;
-// WiFi and server reached, 14x11.
+// WiFi and server reached, 14x11: three arcs of even weight and a dot.
 constexpr uint8_t kWifiBits[] = {
-    0xf8, 0x07, 0x1e, 0x1e, 0x07, 0x38, 0xf1, 0x23, 0x1c, 0x0e, 0x0c,
+    0xf8, 0x07, 0x0e, 0x1c, 0x03, 0x30, 0xe0, 0x01, 0x38, 0x07, 0x0c,
     0x0c, 0xe0, 0x01, 0x10, 0x02, 0x00, 0x00, 0xc0, 0x00, 0xc0, 0x00,
 };
-// No WiFi, 14x11.
+// No WiFi, 14x11: the same arcs cut by an exclamation mark.
 constexpr uint8_t kWifiIssueBits[] = {
-    0xd8, 0x06, 0xde, 0x1e, 0xc7, 0x38, 0xd1, 0x22, 0xdc, 0x0e, 0xcc,
+    0xd8, 0x06, 0xce, 0x1c, 0xc3, 0x30, 0xc0, 0x00, 0xd8, 0x06, 0xcc,
     0x0c, 0xc0, 0x00, 0xd0, 0x02, 0x00, 0x00, 0xc0, 0x00, 0xc0, 0x00,
 };
 // Cloud reached, 14x11.
@@ -716,15 +737,15 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
 
 // Minimal layout of a trend: no frame, grid or axis figures. The name and the
 // span at the top left, the current value and unit at the top right, a 3 px
-// line with its highest and lowest points marked and labelled, a dashed line
-// at `limit` (the GO IAQS Good limit; NAN for none) when it falls inside the
-// plotted range, a dotted line at the span's average, and only the span start
-// and "now" under the plot. The limit and average figures sit in a gutter at
-// the left, so the plot never runs under them. A flat line gets no marks and
-// no average.
+// line with its highest point (and with show_min its lowest) marked and
+// labelled, a dashed line at `limit` (the GO IAQS Good limit; NAN for none)
+// when it falls inside the plotted range, a dotted line at the span's
+// average, and only the span start and "now" under the plot. The limit and
+// average figures sit in a gutter at the left, so the plot never runs under
+// them. A flat line gets no marks.
 void draw_trend_minimal(const char *label, const char *unit, const char *current, const Trend &t,
-                        float step, float limit, bool temperature = false, float scale = 1.0f,
-                        float offset = 0.0f) {
+                        float step, float limit, bool show_min, bool temperature = false,
+                        float scale = 1.0f, float offset = 0.0f) {
   home_header();
   constexpr int kNameBase = kHomeTop + 18;
   constexpr const char *kSpanNames[kSpanCount] = {"last hour", "last 24 h", "last 7 days"};
@@ -785,7 +806,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
   if (show_limit) {
     format_plot_value(lim_s, sizeof(lim_s), limit, temperature);
   }
-  if (!flat) {
+  if (count > 0) {
     format_plot_value(avg_s, sizeof(avg_s), avg, temperature);
   }
 
@@ -805,7 +826,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     }
     text(M, lim_y + kHalfText, lim_s);
   }
-  if (!flat) {
+  if (count > 0) {
     const int y = y_of(avg);
     for (int x = x0; x <= kX1; x += 3) {
       u8g2_DrawPixel(g(), x, y);
@@ -850,6 +871,8 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
   if (max_x < 0 || flat) {
     return; // flat line: the current value says it all
   }
+  // A disc with its figure: above for the highest point, below for the
+  // lowest, on the other side when there is no room.
   auto mark = [&](int x, int y, float v, bool above) {
     u8g2_DrawDisc(g(), x, y, 3, U8G2_DRAW_ALL);
     char s[12];
@@ -861,7 +884,9 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     text(lx, base, s);
   };
   mark(max_x, max_y, max_v, true);
-  mark(min_x, min_y, min_v, false);
+  if (show_min) {
+    mark(min_x, min_y, min_v, false);
+  }
 }
 
 void format_uptime(char *out, size_t len) {
@@ -1340,7 +1365,7 @@ void draw_home(const Readings &r) {
       snprintf(cur, sizeof(cur), "%d", r.co2);
     }
     if (s_state.settings.minimal) {
-      draw_trend_minimal("CO2", "ppm", cur, s_trends[kCo2][span], 100, 800);
+      draw_trend_minimal("CO2", "ppm", cur, s_trends[kCo2][span], 100, 800, false);
     } else {
       draw_trend("CO2", "CO2", "ppm", cur, s_trends[kCo2][span], 100);
     }
@@ -1352,7 +1377,7 @@ void draw_home(const Readings &r) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.pm25 + 0.5f));
     }
     if (s_state.settings.minimal) {
-      draw_trend_minimal("PM2.5", kUgm3, cur, s_trends[kPm25][span], 5, 10);
+      draw_trend_minimal("PM2.5", kUgm3, cur, s_trends[kPm25][span], 5, 10, false);
     } else {
       draw_trend("PM2.5", "PM2.5", kUgm3, cur, s_trends[kPm25][span], 5);
     }
@@ -1366,7 +1391,7 @@ void draw_home(const Readings &r) {
     }
     if (s_state.settings.minimal) {
       draw_trend_minimal("Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
-                         f ? 2.0f : 1.0f, NAN, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
+                         f ? 2.0f : 1.0f, NAN, true, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
     } else {
       draw_trend("Temperature", "Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
                  f ? 2.0f : 1.0f, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
@@ -1379,7 +1404,7 @@ void draw_home(const Readings &r) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.rh + 0.5f));
     }
     if (s_state.settings.minimal) {
-      draw_trend_minimal("Humidity", "%", cur, s_trends[kRh][span], 5, NAN);
+      draw_trend_minimal("Humidity", "%", cur, s_trends[kRh][span], 5, NAN, true);
     } else {
       draw_trend("Humidity", "RH", "%", cur, s_trends[kRh][span], 5);
     }
@@ -1422,10 +1447,31 @@ void slot_name(int cx, int base, int max_w, const char *name) {
   text_centre(cx, base + kLineH / 2, space + 1);
 }
 
+// Sets the largest font, from `first` down, in which `value` fits `max_w`.
+// The _tr font has no degree sign, so a value with one skips it.
+void fit_value_font(const char *value, int max_w, int first) {
+  static const uint8_t *const kFonts[] = {u8g2_font_helvB12_tf, u8g2_font_helvB10_tr,
+                                          u8g2_font_helvB08_tf};
+  constexpr int kCount = sizeof(kFonts) / sizeof(kFonts[0]);
+  bool ascii = true;
+  for (const char *p = value; *p != '\0'; ++p) {
+    ascii = ascii && static_cast<unsigned char>(*p) < 0x80;
+  }
+  for (int i = first; i < kCount; ++i) {
+    if (!ascii && kFonts[i] == u8g2_font_helvB10_tr) {
+      continue;
+    }
+    u8g2_SetFont(g(), kFonts[i]);
+    if (text_w(value) <= max_w || i == kCount - 1) {
+      return;
+    }
+  }
+}
+
 void draw_slot(int x, int w, int item_index, bool centre) {
   constexpr int kTop = 30;
   constexpr int kSlotH = 68;
-  const Item item = static_cast<Item>(item_index);
+  const Item item = ui_model::item_at(s_state, item_index);
   if (centre) {
     box(x, kTop, w, kSlotH);
     u8g2_SetDrawColor(g(), 0);
@@ -1433,16 +1479,35 @@ void draw_slot(int x, int w, int item_index, bool centre) {
     frame2(x, kTop, w, kSlotH);
   }
   const int cx = x + w / 2;
+  if (item == ui_model::Item::Back) {
+    // Back: a left chevron before the page it returns to, centred.
+    u8g2_SetFont(g(), centre ? u8g2_font_helvB10_tr : u8g2_font_helvR08_tr);
+    const char *name = ui_model::item_name(item);
+    const int base = kTop + kSlotH / 2 + 4;
+    const int left = cx - (kChevronW + 4 + text_w(name)) / 2;
+    chevron_left(left, base, 8);
+    text(left + kChevronW + 4, base, name);
+    u8g2_SetDrawColor(g(), 1);
+    return;
+  }
   if (!centre && s_state.settings.minimal) {
     // Minimal layout: a side slot names its item only, centred.
     u8g2_SetFont(g(), u8g2_font_helvR08_tr);
     slot_name(cx, kTop + kSlotH / 2 + 4, w - 6, ui_model::item_name(item));
     return;
   }
+  const char *value = ui_model::item_value(item, s_state.settings);
+  if (value[0] == '\0') {
+    // No value: the name alone, centred in the slot.
+    u8g2_SetFont(g(), centre ? u8g2_font_helvB10_tr : u8g2_font_helvR08_tr);
+    slot_name(cx, kTop + kSlotH / 2 + 4, w - 6, ui_model::item_name(item));
+    u8g2_SetDrawColor(g(), 1);
+    return;
+  }
   u8g2_SetFont(g(), centre ? u8g2_font_helvB08_tf : u8g2_font_helvR08_tr);
   slot_name(cx, kTop + 19, w - 6, ui_model::item_name(item));
-  u8g2_SetFont(g(), centre ? u8g2_font_helvB14_tf : u8g2_font_helvB12_tf);
-  text_centre(cx, kTop + (centre ? 52 : 48), ui_model::item_value(item, s_state.settings));
+  fit_value_font(value, w - 6, centre ? 0 : 1);
+  text_centre(cx, kTop + (centre ? 52 : 48), value);
   u8g2_SetDrawColor(g(), 1);
 }
 
@@ -1459,30 +1524,263 @@ void pad_legend(const char *left, const char *middle, const char *right) {
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   triangle_left(M, kLegendBase);
   text(M + 9, kLegendBase, left);
-  const int middle_x = W / 2 - (10 + text_w(middle)) / 2;
-  u8g2_DrawDisc(g(), middle_x + 3, kLegendBase - 4, 3, U8G2_DRAW_ALL);
-  text(middle_x + 10, kLegendBase, middle);
+  if (middle[0] == '\0') {
+    u8g2_DrawDisc(g(), W / 2, kLegendBase - 4, 3, U8G2_DRAW_ALL); // the dot alone
+  } else {
+    const int middle_x = W / 2 - (10 + text_w(middle)) / 2;
+    u8g2_DrawDisc(g(), middle_x + 3, kLegendBase - 4, 3, U8G2_DRAW_ALL);
+    text(middle_x + 10, kLegendBase, middle);
+  }
   triangle_right(W - M - 5, kLegendBase);
   text_right(W - M - 9, kLegendBase, right);
 }
 
-void draw_settings() {
-  // Minimal layout: no title, only the position and the rule.
-  if (!s_state.settings.minimal) {
-    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-    text(M, kTitleBase, "Settings");
+// Title at the top left. Main carousel: "Settings"; a group: the path
+// "Settings > Display" (chevron drawn), "Settings" in the title font and the
+// group small. Simple layout: the path in the small font, nothing on the main
+// carousel.
+void settings_title() {
+  const bool group = s_state.group != ui_model::Group::Main;
+  const bool simple = s_state.settings.minimal;
+  if (simple && !group) {
+    return;
   }
-  char pos[24];
-  snprintf(pos, sizeof(pos), "%d / %d", s_state.item + 1, ui_model::kItemCount);
+  const int base = simple ? kTitleBase - 2 : kTitleBase;
+  u8g2_SetFont(g(), simple ? u8g2_font_helvR08_tr : u8g2_font_helvB14_tf);
+  text(M, base, "Settings");
+  if (!group) {
+    return;
+  }
+  const int chevron_x = M + text_w("Settings") + 4;
+  chevron_right(chevron_x, base, 8);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text(chevron_x + kChevronW + 5, base, ui_model::group_title(s_state));
+}
+
+void draw_settings() {
+  settings_title();
+  char pos[16];
+  const int count = ui_model::item_count(s_state);
+  snprintf(pos, sizeof(pos), "%d / %d", s_state.item + 1, count);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_right(W - M, kTitleBase - 2, pos);
   box(M, kRuleY, W - 2 * M, 4);
 
-  draw_slot(M, 64, ui_model::wrap(s_state.item, -1), false);
+  draw_slot(M, 64, ui_model::wrap(s_state.item, -1, count), false);
   draw_slot(72, 106, s_state.item, true);
-  draw_slot(182, W - M - 182, ui_model::wrap(s_state.item, 1), false);
+  draw_slot(182, W - M - 182, ui_model::wrap(s_state.item, 1, count), false);
 
-  pad_legend("prev", s_state.item == 0 ? "go home" : "change", "next");
+  pad_legend("prev", "", "next");
+}
+
+/* ----------------------------------------------------- status and tests */
+
+// Settings title, the item name at the top right and the rule, as on the
+// Confirm page.
+void settings_header(const char *item) {
+  settings_title();
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_right(W - M, kTitleBase - 2, item);
+  box(M, kRuleY, W - 2 * M, 4);
+}
+
+// Pad legend with only the middle pad, centred.
+void middle_legend(const char *label) {
+  constexpr int kLegendBase = 116;
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  const int x = W / 2 - (10 + text_w(label)) / 2;
+  u8g2_DrawDisc(g(), x + 3, kLegendBase - 4, 3, U8G2_DRAW_ALL);
+  text(x + 10, kLegendBase, label);
+}
+
+// What the Status page shows; it is redrawn when this changes.
+struct StatusShown {
+  CalState cal = CalState::Idle;
+  UpdateStage update = UpdateStage::Idle;
+  int percent_step = 0; // download progress in steps of 10%
+  int cal_left = 0;     // calibration seconds left
+  bool no_wifi = false;
+  bool operator!=(const StatusShown &o) const {
+    return cal != o.cal || update != o.update || percent_step != o.percent_step ||
+           no_wifi != o.no_wifi || cal_left != o.cal_left;
+  }
+};
+StatusShown s_status_shown;
+
+
+StatusShown status_now() {
+  StatusShown s;
+  s.cal = sensors_calibration_state();
+  const int left = sensors_calibration_seconds_left();
+  s.cal_left = left;
+  const UpdateStatus u = ota_status();
+  s.update = u.stage;
+  s.percent_step = u.percent / 10;
+  const NetState net = network_state();
+  s.no_wifi = net == NetState::NoWifi || net == NetState::Offline;
+  return s;
+}
+
+void calibration_text(const StatusShown &s, char *buf, size_t n, const char *&line,
+                      const char *&detail) {
+  switch (s.cal) {
+  case CalState::Waiting:
+    snprintf(buf, n, "Starts in %d s", s.cal_left);
+    line = buf;
+    detail = "Put it outdoors and step away.";
+    break;
+  case CalState::Running:
+    line = "Calibrating...";
+    snprintf(buf, n, "Keep it in outdoor air. %d s left.", s.cal_left);
+    detail = buf;
+    break;
+  case CalState::Done:
+    line = "Calibration done";
+    detail = "The CO2 baseline is now 400 ppm.";
+    break;
+  case CalState::Failed:
+    line = "Calibration failed";
+    detail = "The sensor did not confirm. Try again.";
+    break;
+  case CalState::NoSensor:
+    line = "No CO2 sensor";
+    detail = "Nothing to calibrate.";
+    break;
+  default:
+    line = "Starting...";
+    detail = "";
+    break;
+  }
+}
+
+void update_text(const StatusShown &s, char *pct, size_t n, const char *&line,
+                 const char *&detail) {
+  detail = "";
+  if (s_state.settings.offline) {
+    line = "Offline";
+    detail = "Go online to check for updates.";
+    return;
+  }
+  switch (s.update) {
+  case UpdateStage::Waiting:
+    line = s.no_wifi ? "No WiFi" : "Checking...";
+    detail = s.no_wifi ? "Connect to WiFi first." : "";
+    break;
+  case UpdateStage::NoWifi:
+    line = "No WiFi";
+    detail = "Connect to WiFi first.";
+    break;
+  case UpdateStage::Downloading:
+    snprintf(pct, n, "Downloading %d%%", s.percent_step * 10);
+    line = pct;
+    detail = "Keep the monitor plugged in.";
+    break;
+  case UpdateStage::Applying:
+    line = "Installing...";
+    detail = "Keep the monitor plugged in.";
+    break;
+  case UpdateStage::Done:
+    line = "Update installed";
+    detail = "Restarting...";
+    break;
+  case UpdateStage::UpToDate:
+    line = "Up to date";
+    detail = esp_app_get_description()->version;
+    break;
+  case UpdateStage::Failed:
+    line = "Update failed";
+    detail = "Try again later.";
+    break;
+  default:
+    line = "Checking...";
+    detail = "Asking the AirGradient server.";
+    break;
+  }
+}
+
+// Status page of CO2 calibration or Firmware update (ui_model): the state in
+// large type, a detail line, a bar while an image downloads; middle returns
+// to Settings while the action goes on.
+void draw_status() {
+  const ui_model::Item item = s_state.status_item;
+  settings_header(ui_model::item_name(item));
+  s_status_shown = status_now();
+  const char *line = "";
+  const char *detail = "";
+  char pct[48];
+  if (item == ui_model::Item::Co2Calibration) {
+    calibration_text(s_status_shown, pct, sizeof(pct), line, detail);
+  } else {
+    update_text(s_status_shown, pct, sizeof(pct), line, detail);
+  }
+  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  text_centre(W / 2, 50, line);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_centre(W / 2, 68, detail);
+  if (item == ui_model::Item::FirmwareUpdate &&
+      s_status_shown.update == UpdateStage::Downloading) {
+    constexpr int kBarW = 160;
+    const int x = (W - kBarW) / 2;
+    u8g2_DrawFrame(g(), x, 80, kBarW, 10);
+    box(x + 2, 82, (kBarW - 4) * s_status_shown.percent_step / 10, 6);
+  }
+  middle_legend("back");
+}
+
+// Touch test (ui_model): the touches of each pad since the page opened.
+void draw_touch_test() {
+  settings_header("Touch test");
+  static const char *const kNames[3] = {"Left", "Middle", "Right"};
+  constexpr int kCellW = 76;
+  constexpr int kGap = 6;
+  const int x0 = (W - 3 * kCellW - 2 * kGap) / 2;
+  for (int i = 0; i < 3; ++i) {
+    const int x = x0 + i * (kCellW + kGap);
+    u8g2_DrawRFrame(g(), x, 30, kCellW, 66, 3);
+    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+    text_centre(x + kCellW / 2, 44, kNames[i]);
+    char count[12];
+    snprintf(count, sizeof(count), "%d", s_state.touch_counts[i]);
+    u8g2_SetFont(g(), u8g2_font_logisoso24_tr);
+    text_centre(x + kCellW / 2, 84, count);
+  }
+  middle_legend("hold to leave");
+}
+
+// Back button held: the factory reset prompt with the seconds left, as on
+// gen 9, until it resets or is released.
+int s_reset_left = 0;
+
+void show_reset_prompt(epaper::Refresh mode) {
+  u8g2_ClearBuffer(g());
+  u8g2_SetDrawColor(g(), 1);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  text_centre(W / 2, 30, "Factory reset");
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_centre(W / 2, 46, "Keep pressing the back button for");
+  char left[16];
+  snprintf(left, sizeof(left), "%d s", s_reset_left);
+  u8g2_SetFont(g(), u8g2_font_logisoso24_tr);
+  text_centre(W / 2, 84, left);
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_centre(W / 2, 106, "Release it to cancel.");
+  epaper::show(mode, s_state.settings.dark);
+}
+
+// Erases the saved networks and the settings, then restarts with defaults.
+void factory_reset() {
+  u8g2_ClearBuffer(g());
+  u8g2_SetDrawColor(g(), 1);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  text_centre(W / 2, 62, "Factory reset");
+  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
+  text_centre(W / 2, 82, "WiFi and settings erased. Restarting...");
+  ESP_LOGI(TAG, "factory reset");
+  wifi_forget_all();
+  settings_erase();
+  epaper::show(epaper::Refresh::Fast, s_state.settings.dark);
+  vTaskDelay(pdMS_TO_TICKS(board::kBootMessageMs));
+  esp_restart();
 }
 
 /* ------------------------------------------------------------------ loop */
@@ -1557,10 +1855,7 @@ void confirm_button(int x, int y, int w, int h, const char *label, bool chosen) 
 void draw_two_answers(const char *item, const char *question, const char *detail,
                       const char *first, const char *second, bool second_chosen,
                       const char *middle) {
-  if (!s_state.settings.minimal) {
-    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
-    text(M, kTitleBase, "Settings");
-  }
+  settings_title();
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_right(W - M, kTitleBase - 2, item);
   box(M, kRuleY, W - 2 * M, 4);
@@ -1678,10 +1973,10 @@ void draw_wifi_setup() {
       line2 = wifi_sta_ssid(ssid, sizeof(ssid)) ? ssid : "";
     } else if (st == PortalState::Closed) {
       line1 = "Setup closed";
-      line2 = "Open it again from Settings";
+      line2 = "Open it again from Settings > Network";
     } else if (s_state.settings.offline) {
-      line1 = "WiFi is off";
-      line2 = "Turn WiFi on in Settings";
+      line1 = "The monitor is offline";
+      line2 = "Set Network > Connection to Online";
     }
     u8g2_SetFont(g(), u8g2_font_helvB14_tf);
     text_centre(W / 2, 62, line1);
@@ -1771,7 +2066,7 @@ void flash_alert(int mask, bool finish) {
   epaper::show(epaper::Refresh::Full, dark);
 }
 
-// Draws the current screen. On Home, an alert (Settings > Alert On) switches
+// Draws the current screen. On Home, an alert (Settings > Display > Unhealthy alert On) switches
 // to the Summary view for the blinking, then returns to the view that was
 // shown with a full refresh.
 void render(Redraw redraw) {
@@ -1811,6 +2106,10 @@ void render(Redraw redraw) {
     draw_confirm();
   } else if (s_state.screen == ui_model::Screen::SetupChoice) {
     draw_setup_choice();
+  } else if (s_state.screen == ui_model::Screen::Status) {
+    draw_status();
+  } else if (s_state.screen == ui_model::Screen::TouchTest) {
+    draw_touch_test();
   } else {
     draw_settings();
   }
@@ -1863,7 +2162,35 @@ Redraw apply_presses(Pad first) {
   const bool cloud_before = s_state.settings.cloud;
   Pad pad = first;
   do {
+    if (pad == Pad::ButtonArmed) {
+      s_reset_left = static_cast<int>((board::kButtonResetMs - board::kButtonArmMs) / 1000);
+      show_reset_prompt(epaper::Refresh::Fast);
+      continue;
+    }
+    if (pad == Pad::ButtonTick) {
+      if (s_reset_left > 1) {
+        --s_reset_left;
+        show_reset_prompt(epaper::Refresh::Partial);
+      }
+      continue;
+    }
+    if (pad == Pad::ButtonCancel) {
+      redraw = stronger(redraw, Redraw::Fast);
+      continue;
+    }
+    if (pad == Pad::ButtonReset) {
+      factory_reset();
+    }
     const ui_model::Result r = ui_model::handle(s_state, to_input(pad));
+    if (r.start_calibration) {
+      sensors_calibrate_co2();
+    }
+    if (r.start_update && !s_state.settings.offline) {
+      ota_request();
+    }
+    if (r.factory_reset) {
+      factory_reset();
+    }
     redraw = stronger(redraw, r.redraw);
     changed = changed || r.settings_changed;
     restart = restart || r.restart;
@@ -1880,6 +2207,7 @@ Redraw apply_presses(Pad first) {
   } while (xQueueReceive(s_pads, &pad, 0) == pdTRUE);
   if (changed) {
     frontlight_set(s_state.settings.frontlight);
+    touch_set_led_timeout(kPadLedSeconds[s_state.settings.pad_led_idx % kPadLedCount]);
     settings_save(s_state.settings);
   }
   if (s_state.settings.cloud != cloud_before) {
@@ -2003,7 +2331,7 @@ void boot_sequence() {
     if (wifi_sta_ssid(ssid, sizeof(ssid))) {
       show_boot("WiFi connected", ssid, epaper::Refresh::Partial);
     } else {
-      show_boot("No WiFi", "Set it up in Settings > WiFi setup", epaper::Refresh::Partial);
+      show_boot("No WiFi", "Set it up in Settings > Network > WiFi setup", epaper::Refresh::Partial);
     }
     vTaskDelay(pdMS_TO_TICKS(board::kBootMessageMs));
   }
@@ -2102,8 +2430,10 @@ void ui_task(void *) {
       s_state.settings.cloud = cloud;
       settings_save(s_state.settings);
     }
+    const uint32_t wait_ms =
+        s_state.screen == ui_model::Screen::Status ? kStatusWaitMs : kIdleWaitMs;
     Pad pad;
-    if (s_pads != nullptr && xQueueReceive(s_pads, &pad, pdMS_TO_TICKS(kIdleWaitMs)) == pdTRUE) {
+    if (s_pads != nullptr && xQueueReceive(s_pads, &pad, pdMS_TO_TICKS(wait_ms)) == pdTRUE) {
       const Redraw redraw = apply_presses(pad);
       if (redraw != Redraw::None) {
         render(redraw);
@@ -2111,14 +2441,15 @@ void ui_task(void *) {
       continue;
     }
     if (s_pads == nullptr) {
-      vTaskDelay(pdMS_TO_TICKS(kIdleWaitMs));
+      vTaskDelay(pdMS_TO_TICKS(wait_ms));
     }
     const bool icon_changed = s_state.screen == ui_model::Screen::Home &&
                               net_shown_now() != s_net_shown;
     if (data_due() || icon_changed ||
         (s_state.screen == ui_model::Screen::WifiSetup &&
          (wifi_portal_state() != s_portal_shown ||
-          wifi_portal_switching() != s_switching_shown))) {
+          wifi_portal_switching() != s_switching_shown)) ||
+        (s_state.screen == ui_model::Screen::Status && status_now() != s_status_shown)) {
       render(Redraw::Partial);
     }
   }
@@ -2134,6 +2465,7 @@ void ui_start(QueueHandle_t pads) {
   snprintf(s_serial, sizeof(s_serial), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3],
            mac[4], mac[5]);
   frontlight_set(s_state.settings.frontlight);
+  touch_set_led_timeout(kPadLedSeconds[s_state.settings.pad_led_idx % kPadLedCount]);
   if (!epaper::init()) {
     ESP_LOGE(TAG, "e-paper init failed, UI not started");
     return;

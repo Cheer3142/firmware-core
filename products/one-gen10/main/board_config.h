@@ -51,6 +51,33 @@ inline constexpr uint8_t kTouchAddr = 0x28;
 inline constexpr uint32_t kTouchPollMs = 30;
 inline constexpr uint32_t kPadHoldMs = 1000; // hold the middle pad: back to Home
 
+// Button at the back (SW1 "Boot2", GPIO 28 with a 10 k pull-up, low while
+// pressed; also the download-mode strap at reset). As on gen 9: held
+// kButtonArmMs it shows the factory reset prompt and counts down the
+// seconds left; held kButtonResetMs it resets.
+inline constexpr int kBackButtonGpio = 28;
+inline constexpr uint32_t kButtonArmMs = 2000;
+inline constexpr uint32_t kButtonResetMs = 10000;
+
+// Parts on the v10.1 schematic that the firmware does not drive yet.
+// Touch controller INT (the firmware polls instead) and the S88 R/T (busy)
+// line.
+inline constexpr int kTouchIntGpio = 25;
+inline constexpr int kCo2BusyGpio = 26;
+// Cellular module connector J3: UART1 TX / RX; power and reset lines on the
+// expander below.
+inline constexpr int kCellularTx = 23;
+inline constexpr int kCellularRx = 24;
+// TCA6408A I/O expander (airgradient-gpio), ADDR to GND, INT not connected.
+inline constexpr uint8_t kExpanderAddr = 0x20;
+inline constexpr int kExpanderGasEn = 0;     // gas sensor board power (JP1 2-3)
+inline constexpr int kExpanderCellRst = 1;   // CE_COMM_RST
+inline constexpr int kExpanderCellPower = 2; // CE_PW
+inline constexpr int kExpanderCellEn = 3;    // CE_EN
+inline constexpr int kExpanderGasIo5 = 5;    // IO_EX5..7 to the gas sensor board
+inline constexpr int kExpanderGasIo6 = 6;
+inline constexpr int kExpanderGasIo7 = 7;
+
 // Sensor timing.
 inline constexpr uint32_t kSensorPowerUpMs = 1000;
 inline constexpr uint32_t kSgpSampleMs = 1000;

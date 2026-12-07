@@ -86,4 +86,8 @@ bool wifi_portal_take_joined(bool &disable_cloud);
 // client while WiFi setup is open; nothing happens otherwise.
 void wifi_portal_send_ble_status(uint8_t code);
 
+// Factory reset: erases the saved networks (airgradient-wifi) and the station
+// config esp_wifi keeps in its own NVS storage, so none is imported again.
+void wifi_forget_all();
+
 #endif // ONE_GEN10_WIFI_STA_H

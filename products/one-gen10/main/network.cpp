@@ -142,6 +142,7 @@ void network_task(void *) {
       was_connected = false;
       s_rssi = 0;
       s_state = NetState::NoWifi;
+      ota_request_failed();
       wifi_sta_tick();
       vTaskDelay(pdMS_TO_TICKS(kTickMs));
       continue;
@@ -169,6 +170,17 @@ void network_task(void *) {
       s_cloud_changed = true;
       wifi_portal_send_ble_status(ProvisioningBleStatus::CONNECTING_TO_SERVER);
       next_cloud_ms = now;
+    }
+
+    // An update check asked for on the Settings screen runs now, cloud on or
+    // off, unless WiFi setup is open.
+    if (!wifi_portal_is_open() && ota_take_request()) {
+      next_ota_ms = now + board::kOtaCheckIntervalMs;
+      if (ota_check(s_serial)) {
+        ESP_LOGI(TAG, "update staged, restarting");
+        vTaskDelay(pdMS_TO_TICKS(kRestartDelayMs));
+        esp_restart();
+      }
     }
 
     const bool cloud = s_cloud.load() && client_ok;

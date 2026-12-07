@@ -21,6 +21,7 @@ constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "1 
 constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d"};
 constexpr const char *kLedModeNames[kLedModeCount] = {"Off", "CO2", "PM2.5", "GO IAQS"};
 constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High", "Max"};
+constexpr const char *kPadLedNames[kPadLedCount] = {"Always on", "10 s", "30 s", "60 s"};
 
 // Upper limits of each level (inclusive), from the AirGradient LED bar
 // documentation; above the last limit is the last level.
@@ -73,6 +74,9 @@ Redraw change(Item item, Settings &s) {
   case Item::Cloud:
     s.cloud = !s.cloud;
     return Redraw::Partial;
+  case Item::PadLeds:
+    s.pad_led_idx = static_cast<uint8_t>((s.pad_led_idx + 1) % kPadLedCount);
+    return Redraw::Partial;
   default:
     return Redraw::None;
   }
@@ -80,13 +84,52 @@ Redraw change(Item item, Settings &s) {
 
 } // namespace
 
-int wrap(int item, int offset) {
-  const int n = kItemCount;
-  return ((item + offset) % n + n) % n;
+int item_count(const State &state) {
+  switch (state.group) {
+  case Group::Display:
+    return kDisplayCount;
+  case Group::Network:
+    return kNetworkCount;
+  case Group::Maintenance:
+    return kMaintenanceCount;
+  default:
+    return kMainCount;
+  }
+}
+
+Item item_at(const State &state, int index) {
+  const int i = wrap(index, 0, item_count(state));
+  switch (state.group) {
+  case Group::Display:
+    return kDisplayItems[i];
+  case Group::Network:
+    return kNetworkItems[i];
+  case Group::Maintenance:
+    return kMaintenanceItems[i];
+  default:
+    return kMainItems[i];
+  }
+}
+
+const char *group_title(const State &state) {
+  switch (state.group) {
+  case Group::Display:
+    return "Display";
+  case Group::Network:
+    return "Network";
+  case Group::Maintenance:
+    return "Maintenance";
+  default:
+    return "Settings";
+  }
+}
+
+int wrap(int item, int offset, int count) {
+  return ((item + offset) % count + count) % count;
 }
 
 bool view_shown(View view, const Settings &s) {
-  return view != View::Score || s.led_mode != kLedModeGoIaqs;
+  return view != View::Score || s.led_mode == kLedModeGoIaqs;
 }
 
 View wrap_view(View view, int offset, const Settings &s) {
@@ -105,11 +148,15 @@ Result handle(State &state, Input input) {
   Result r;
   if (input == Input::Hold) {
     if (state.screen == Screen::Home) {
-      // On Home: back to the first view (Summary).
-      if (state.view != View::Summary) {
-        state.view = View::Summary;
-        r.redraw = Redraw::Fast;
-      }
+      // On Home: back to the first view (Summary), refreshing the whole panel
+      // to clear ghosting.
+      state.view = View::Summary;
+      r.redraw = Redraw::Full;
+      return r;
+    }
+    if (state.screen == Screen::TouchTest) {
+      state.screen = Screen::Settings;
+      r.redraw = Redraw::Fast;
       return r;
     }
     r.close_portal = state.screen == Screen::WifiSetup;
@@ -121,6 +168,7 @@ Result handle(State &state, Input input) {
     if (input == Input::Middle) {
       state.screen = Screen::Settings;
       state.item = 0;
+      state.group = Group::Main;
     } else {
       state.view = wrap_view(state.view, input == Input::Right ? 1 : -1, state.settings);
     }
@@ -128,7 +176,7 @@ Result handle(State &state, Input input) {
     return r;
   }
   if (state.screen == Screen::Settings && (input == Input::Left || input == Input::Right)) {
-    state.item = wrap(state.item, input == Input::Right ? 1 : -1);
+    state.item = wrap(state.item, input == Input::Right ? 1 : -1, item_count(state));
     r.redraw = Redraw::Partial;
     return r;
   }
@@ -143,6 +191,19 @@ Result handle(State &state, Input input) {
     r.redraw = Redraw::Fast;
     return r;
   }
+  if (state.screen == Screen::TouchTest) {
+    const int pad = input == Input::Left ? 0 : input == Input::Middle ? 1 : 2;
+    ++state.touch_counts[pad];
+    r.redraw = Redraw::Partial;
+    return r;
+  }
+  if (state.screen == Screen::Status) {
+    if (input == Input::Middle) {
+      state.screen = Screen::Settings;
+      r.redraw = Redraw::Fast;
+    }
+    return r;
+  }
   if (state.screen == Screen::Confirm) {
     if (input != Input::Middle) {
       state.confirm_yes = input == Input::Right;
@@ -151,9 +212,29 @@ Result handle(State &state, Input input) {
     }
     state.screen = Screen::Settings;
     r.redraw = Redraw::Fast;
-    if (state.confirm_yes) {
-      r.settings_changed = change(state.confirm_item, state.settings) != Redraw::None;
+    if (!state.confirm_yes) {
+      return r;
+    }
+    switch (state.confirm_item) {
+    case Item::Co2Calibration:
+    case Item::FirmwareUpdate:
+      state.screen = Screen::Status;
+      state.status_item = state.confirm_item;
+      r.start_calibration = state.confirm_item == Item::Co2Calibration;
+      r.start_update = state.confirm_item == Item::FirmwareUpdate;
+      break;
+    case Item::FactoryReset:
+      r.factory_reset = true;
+      break;
+    default: {
+      const Redraw redraw = change(state.confirm_item, state.settings);
+      r.settings_changed = redraw != Redraw::None;
+      if (redraw == Redraw::Full) {
+        r.redraw = Redraw::Full;
+      }
       r.restart = state.confirm_item == Item::Wifi;
+      break;
+    }
     }
     return r;
   }
@@ -168,7 +249,7 @@ Result handle(State &state, Input input) {
     r.redraw = Redraw::Fast;
     return r;
   }
-  const Item item = static_cast<Item>(state.item);
+  const Item item = item_at(state, state.item);
   if (needs_confirm(item)) {
     state.screen = Screen::Confirm;
     state.confirm_item = item;
@@ -187,6 +268,35 @@ Result handle(State &state, Input input) {
     r.redraw = Redraw::Fast;
     return r;
   }
+  if (item == Item::Display || item == Item::Network || item == Item::Maintenance) {
+    state.group = item == Item::Display   ? Group::Display
+                  : item == Item::Network ? Group::Network
+                                          : Group::Maintenance;
+    state.item = 0;
+    r.redraw = Redraw::Fast;
+    return r;
+  }
+  if (item == Item::Back) {
+    // Back lands on the item that opened the group.
+    const Item opener = state.group == Group::Display   ? Item::Display
+                        : state.group == Group::Network ? Item::Network
+                                                        : Item::Maintenance;
+    state.group = Group::Main;
+    state.item = 0;
+    for (int i = 0; i < kMainCount; ++i) {
+      if (kMainItems[i] == opener) {
+        state.item = i;
+      }
+    }
+    r.redraw = Redraw::Fast;
+    return r;
+  }
+  if (item == Item::TouchTest) {
+    state.screen = Screen::TouchTest;
+    state.touch_counts[0] = state.touch_counts[1] = state.touch_counts[2] = 0;
+    r.redraw = Redraw::Fast;
+    return r;
+  }
   r.redraw = change(item, state.settings);
   r.settings_changed = r.redraw != Redraw::None;
   if (!view_shown(state.view, state.settings)) {
@@ -196,7 +306,9 @@ Result handle(State &state, Input input) {
 }
 
 bool needs_confirm(Item item) {
-  return item == Item::Wifi || item == Item::Cloud || item == Item::Layout;
+  return item == Item::Wifi || item == Item::Cloud || item == Item::Layout ||
+         item == Item::Co2Calibration || item == Item::FirmwareUpdate ||
+         item == Item::FactoryReset;
 }
 
 const char *confirm_question(Item item, const Settings &s) {
@@ -206,7 +318,13 @@ const char *confirm_question(Item item, const Settings &s) {
   case Item::Cloud:
     return s.cloud ? "Disable cloud?" : "Enable cloud?";
   case Item::Layout:
-    return s.minimal ? "Switch to Full layout?" : "Switch to Minimal layout?";
+    return s.minimal ? "Switch to Full layout?" : "Switch to Simple layout?";
+  case Item::Co2Calibration:
+    return "Calibrate CO2?";
+  case Item::FirmwareUpdate:
+    return "Check for update?";
+  case Item::FactoryReset:
+    return "Factory reset?";
   default:
     return "";
   }
@@ -221,6 +339,12 @@ const char *confirm_detail(Item item, const Settings &s) {
     return s.cloud ? "Readings stay on this monitor." : "Readings go to AirGradient.";
   case Item::Layout:
     return s.minimal ? "Names and units on every view." : "Less text, larger figures.";
+  case Item::Co2Calibration:
+    return "Put it outdoors; it starts after 60 s.";
+  case Item::FirmwareUpdate:
+    return s.offline ? "Needs WiFi: the monitor is offline." : "Restarts if a new one is found.";
+  case Item::FactoryReset:
+    return "Erases WiFi and settings, then restarts.";
   default:
     return "";
   }
@@ -237,23 +361,41 @@ const char *item_name(Item item) {
   case Item::LedLevel:
     return "LED brightness";
   case Item::Alert:
-    return "Alert";
+    return "Unhealthy alert";
   case Item::TempUnit:
     return "Temp unit";
   case Item::Refresh:
-    return "Display Refresh";
+    return "Update every";
   case Item::PlotSpan:
-    return "Plot span";
+    return "Graph range";
   case Item::Theme:
     return "Theme";
   case Item::Layout:
     return "Layout";
+  case Item::Display:
+    return "Display";
   case Item::Wifi:
     return "Connection";
   case Item::Cloud:
     return "Cloud";
   case Item::WifiSetup:
     return "WiFi setup";
+  case Item::PadLeds:
+    return "Pad light";
+  case Item::Network:
+    return "Network";
+  case Item::Maintenance:
+    return "Maintenance";
+  case Item::Back:
+    return "Settings";
+  case Item::TouchTest:
+    return "Touch test";
+  case Item::Co2Calibration:
+    return "CO2 calibration";
+  case Item::FirmwareUpdate:
+    return "Firmware update";
+  case Item::FactoryReset:
+    return "Factory reset";
   default:
     return "";
   }
@@ -262,7 +404,7 @@ const char *item_name(Item item) {
 const char *item_value(Item item, const Settings &s) {
   switch (item) {
   case Item::Exit:
-    return "Home";
+    return "";
   case Item::Frontlight:
     return kFrontlightNames[s.frontlight % kFrontlightLevels];
   case Item::LedBar:
@@ -283,13 +425,22 @@ const char *item_value(Item item, const Settings &s) {
   case Item::Theme:
     return s.dark ? "Dark" : "Light";
   case Item::Layout:
-    return s.minimal ? "Minimal" : "Full";
+    return s.minimal ? "Simple" : "Full";
   case Item::Wifi:
     return s.offline ? "Offline" : "Online";
   case Item::Cloud:
-    return s.cloud ? "Enable" : "Disable";
+    return s.cloud ? "On" : "Off";
   case Item::WifiSetup:
+  case Item::TouchTest:
     return "Open";
+  case Item::PadLeds:
+    return kPadLedNames[s.pad_led_idx % kPadLedCount];
+  case Item::Co2Calibration:
+    return "Start";
+  case Item::FirmwareUpdate:
+    return "Check";
+  case Item::FactoryReset:
+    return "";
   default:
     return "";
   }

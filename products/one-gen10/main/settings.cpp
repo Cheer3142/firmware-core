@@ -28,6 +28,7 @@ constexpr const char *kKeyCloud = "cloud";
 constexpr const char *kKeyLedMode = "led_mode";
 constexpr const char *kKeyLedLevel = "led_level";
 constexpr const char *kKeyAlert = "alert";
+constexpr const char *kKeyPadLed = "pad_led";
 
 uint8_t get_u8(nvs_handle_t h, const char *key, uint8_t fallback, uint8_t limit) {
   uint8_t v = fallback;
@@ -56,6 +57,7 @@ Settings settings_load() {
   s.led_mode = get_u8(h, kKeyLedMode, s.led_mode, kLedModeCount);
   s.led_level = get_u8(h, kKeyLedLevel, s.led_level, kLedLevelCount);
   s.alert = get_u8(h, kKeyAlert, 1, 2) != 0;
+  s.pad_led_idx = get_u8(h, kKeyPadLed, s.pad_led_idx, kPadLedCount);
   nvs_close(h);
   return s;
 }
@@ -77,8 +79,20 @@ void settings_save(const Settings &s) {
   nvs_set_u8(h, kKeyLedMode, s.led_mode);
   nvs_set_u8(h, kKeyLedLevel, s.led_level);
   nvs_set_u8(h, kKeyAlert, s.alert ? 1 : 0);
+  nvs_set_u8(h, kKeyPadLed, s.pad_led_idx);
   if (nvs_commit(h) != ESP_OK) {
     ESP_LOGW(TAG, "NVS commit failed");
+  }
+  nvs_close(h);
+}
+
+void settings_erase() {
+  nvs_handle_t h;
+  if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) {
+    return;
+  }
+  if (nvs_erase_all(h) != ESP_OK || nvs_commit(h) != ESP_OK) {
+    ESP_LOGW(TAG, "NVS erase failed");
   }
   nvs_close(h);
 }

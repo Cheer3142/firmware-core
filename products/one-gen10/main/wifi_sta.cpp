@@ -24,6 +24,8 @@
 #include "drivers/nimble_ble_server.h"
 #include "nvs_config_store.h"
 #include "services/provisioning_manager.h"
+#include "nvs.h"
+#include "services/wifi_credential_store.h"
 #include "services/wifi_manager.h"
 #include "services/wifi_station_service.h"
 #include "types/provisioning_types.h"
@@ -334,3 +336,29 @@ void wifi_portal_switch(SetupMode mode) {
 SetupMode wifi_portal_mode() { return s_mode.load(); }
 
 bool wifi_portal_switching() { return s_switching.load(); }
+
+void wifi_forget_all() {
+  WifiStatus st = WifiStatus::Failed;
+  if (s_wifi != nullptr) {
+    st = s_wifi->clear_networks();
+  } else {
+    NvsConfigStore store(WIFI_CREDS_NVS_NAMESPACE);
+    WifiCredentialStore creds(store);
+    st = creds.clear();
+  }
+  // esp_wifi_restore() needs esp_wifi started; offline, erase its namespace.
+  esp_err_t err = esp_wifi_restore();
+  if (err != ESP_OK) {
+    nvs_handle_t h;
+    err = nvs_open("nvs.net80211", NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+      err = nvs_erase_all(h);
+      if (err == ESP_OK) {
+        err = nvs_commit(h);
+      }
+      nvs_close(h);
+    }
+  }
+  ESP_LOGI(TAG, "saved networks cleared: %d, station config: %s", static_cast<int>(st),
+           esp_err_to_name(err));
+}
