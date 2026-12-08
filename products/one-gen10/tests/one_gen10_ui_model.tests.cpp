@@ -841,12 +841,38 @@ TEST_CASE("CO2 calibration and Firmware update confirm, then open the Status pag
     REQUIRE(r.start_update == (item == Item::FirmwareUpdate));
     REQUIRE_FALSE(r.settings_changed);
 
+    REQUIRE_FALSE(r.leave_calibration);
     r = handle(s, Input::Left); // ignored on the Status page
     REQUIRE(s.screen == Screen::Status);
     REQUIRE(r.redraw == Redraw::None);
-    handle(s, Input::Middle);
+    r = handle(s, Input::Middle);
     REQUIRE(s.screen == Screen::Settings);
+    REQUIRE(r.leave_calibration == (item == Item::Co2Calibration));
   }
+}
+
+TEST_CASE("CO2 ABC cycles 1, 8, 30, 90, 180 days and Off; 8 days by default") {
+  State s = in_settings(Item::Co2Abc);
+  REQUIRE(s.group == Group::Maintenance);
+  REQUIRE(std::strcmp(item_name(Item::Co2Abc), "CO2 ABC") == 0);
+  REQUIRE(std::strcmp(item_value(Item::Co2Abc, s.settings), "8 days") == 0);
+  for (const char *expected : {"30 days", "90 days", "180 days", "Off", "1 day", "8 days"}) {
+    const Result r = handle(s, Input::Middle);
+    REQUIRE(r.settings_changed);
+    REQUIRE(std::strcmp(item_value(Item::Co2Abc, s.settings), expected) == 0);
+  }
+  REQUIRE(kAbcDays[kAbcCount - 1] == 0);
+}
+
+TEST_CASE("PM unit switches between ug/m3 and US AQI") {
+  State s = in_settings(Item::PmUnit);
+  REQUIRE(s.group == Group::Display);
+  REQUIRE(std::strcmp(item_name(Item::PmUnit), "PM unit") == 0);
+  REQUIRE(std::strcmp(item_value(Item::PmUnit, s.settings), "Âµg/mÂ³") == 0);
+  const Result r = handle(s, Input::Middle);
+  REQUIRE(r.settings_changed);
+  REQUIRE(s.settings.us_aqi);
+  REQUIRE(std::strcmp(item_value(Item::PmUnit, s.settings), "US AQI") == 0);
 }
 
 TEST_CASE("Factory reset asks first, then resets") {

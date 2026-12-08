@@ -36,6 +36,7 @@
 #include "ui_model.h"
 #include "wifi_sta.h"
 
+#include "air_quality.h"
 #include "services/provisioning_qr.h"
 
 static constexpr const char *TAG = "ui";
@@ -62,8 +63,23 @@ const char *const kDegF = "\xc2\xb0"
                           "F";
 const char *const kUgm3 = "\xc2\xb5g/m\xc2\xb3";
 
+// PM2.5 in the unit chosen in Settings: ug/m3 or US AQI.
+bool pm_aqi();
+const char *pm_unit() { return pm_aqi() ? "AQI" : kUgm3; }
+int pm_shown(float ugm3) {
+  return pm_aqi() ? air_quality::pm25_to_us_aqi(ugm3) : static_cast<int>(ugm3 + 0.5f);
+}
+
+// A stored plot value in the unit shown: US AQI for PM2.5 when aqi, else
+// value * scale + offset.
+float to_plot(float v, float scale, float offset, bool aqi) {
+  return aqi ? static_cast<float>(air_quality::pm25_to_us_aqi(v)) : v * scale + offset;
+}
+
 QueueHandle_t s_pads = nullptr;
 ui_model::State s_state;
+
+bool pm_aqi() { return s_state.settings.us_aqi; }
 uint32_t s_shown_seq = 0;
 PortalState s_portal_shown = PortalState::Off;
 bool s_switching_shown = false;
@@ -300,13 +316,13 @@ void reading_strip(int y, const Readings &r, bool fahrenheit, int moved = -1) {
       snprintf(moved_value, sizeof(moved_value), "%d", r.co2);
     }
   } else if (moved == 1) {
-    snprintf(moved_label, sizeof(moved_label), "PM2.5 %s", kUgm3);
+    snprintf(moved_label, sizeof(moved_label), "PM2.5 %s", pm_unit());
     u8g2_SetFont(g(), u8g2_font_helvB08_tf);
     if (text_w(moved_label) > W - 3 * (cell_w + kGap) - 4) {
       snprintf(moved_label, sizeof(moved_label), "PM2.5");
     }
     if (r.pm_ok) {
-      snprintf(moved_value, sizeof(moved_value), "%d", static_cast<int>(r.pm25 + 0.5f));
+      snprintf(moved_value, sizeof(moved_value), "%d", pm_shown(r.pm25));
     }
   }
   if (moved >= 0) {
@@ -438,8 +454,8 @@ void draw_summary(const Readings &r) {
       figure_column(col_x[i], kFiguresY, col_w[i], kFiguresH, "CO2", "ppm", r.co2_present,
                     r.co2_ok, r.co2);
     } else {
-      figure_column(col_x[i], kFiguresY, col_w[i], kFiguresH, "PM2.5", kUgm3, r.pm_present,
-                    r.pm_ok, static_cast<int>(r.pm25 + 0.5f));
+      figure_column(col_x[i], kFiguresY, col_w[i], kFiguresH, "PM2.5", pm_unit(), r.pm_present,
+                    r.pm_ok, pm_shown(r.pm25));
     }
   }
   box(half, kFiguresY + kColumnHeaderH, 2, kFiguresH - kColumnHeaderH);
@@ -576,17 +592,18 @@ constexpr SpanAxis kSpanAxes[kSpanCount] = {
 // current value and unit. When the row is too wide the name falls back to
 // short_label, then the brackets drop their words, then they are left out.
 // Below: the line with the axis limits on the left and time ticks along the
-// bottom. scale and offset convert stored values to the shown unit.
+// bottom. scale and offset, or aqi for PM2.5 as US AQI, convert stored
+// values to the shown unit.
 void draw_trend(const char *label, const char *short_label, const char *unit, const char *current,
                 const Trend &t, float step, bool temperature = false, float scale = 1.0f,
-                float offset = 0.0f) {
+                float offset = 0.0f, bool aqi = false) {
   home_header();
   constexpr int kLabelBase = kHomeTop + 18;
   float lo = 0;
   float hi = 0;
   const bool have_data = t.range(lo, hi);
-  lo = lo * scale + offset;
-  hi = hi * scale + offset;
+  lo = to_plot(lo, scale, offset, aqi);
+  hi = to_plot(hi, scale, offset, aqi);
 
   u8g2_SetFont(g(), u8g2_font_helvB08_tf);
   const int unit_w = text_w(unit);
@@ -720,7 +737,7 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
       have_prev = false;
       continue;
     }
-    v = v * scale + offset;
+    v = to_plot(v, scale, offset, aqi);
     const int x = kX1 - static_cast<int>((n - 1 - i) * x_step + 0.5f);
     const int y = kY1 - 2 - static_cast<int>((v - axis_lo) * y_scale + 0.5f);
     if (have_prev) {
@@ -745,7 +762,7 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
 // them. A flat line gets no marks.
 void draw_trend_minimal(const char *label, const char *unit, const char *current, const Trend &t,
                         float step, float limit, bool show_min, bool temperature = false,
-                        float scale = 1.0f, float offset = 0.0f) {
+                        float scale = 1.0f, float offset = 0.0f, bool aqi = false) {
   home_header();
   constexpr int kNameBase = kHomeTop + 18;
   constexpr const char *kSpanNames[kSpanCount] = {"last hour", "last 24 h", "last 7 days"};
@@ -775,13 +792,20 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     text_centre(W / 2, (kY0 + kY1) / 2 + 5, "Collecting data");
     return;
   }
-  lo = lo * scale + offset;
-  hi = hi * scale + offset;
+  lo = to_plot(lo, scale, offset, aqi);
+  hi = to_plot(hi, scale, offset, aqi);
   float axis_lo = 0;
   float axis_hi = 0;
   trend_axis(lo, hi, step, axis_lo, axis_hi);
-  const float y_scale = static_cast<float>(kY1 - kY0) / (axis_hi - axis_lo);
-  auto y_of = [&](float v) { return kY1 - static_cast<int>((v - axis_lo) * y_scale + 0.5f); };
+  // The line keeps clear of the top and bottom of the plot area, so the
+  // highest point's figure always fits above it and the lowest's below it.
+  constexpr int kMaxRoom = 6;
+  const int line_top = kY0 + kMaxRoom;
+  const int line_bottom = show_min ? kY1 - 7 : kY1;
+  const float y_scale = static_cast<float>(line_bottom - line_top) / (axis_hi - axis_lo);
+  auto y_of = [&](float v) {
+    return line_bottom - static_cast<int>((v - axis_lo) * y_scale + 0.5f);
+  };
 
   // Average and range of the points shown.
   const int n = t.size();
@@ -792,7 +816,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     if (!t.at(i, v)) {
       continue;
     }
-    v = v * scale + offset;
+    v = to_plot(v, scale, offset, aqi);
     v_min = count == 0 || v < v_min ? v : v_min;
     v_max = count == 0 || v > v_max ? v : v_max;
     sum += v;
@@ -848,7 +872,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
       have_prev = false;
       continue;
     }
-    v = v * scale + offset;
+    v = to_plot(v, scale, offset, aqi);
     const int x = kX1 - static_cast<int>((n - 1 - i) * x_step + 0.5f);
     const int y = y_of(v);
     if (have_prev) {
@@ -872,7 +896,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     return; // flat line: the current value says it all
   }
   // A disc with its figure: above for the highest point, below for the
-  // lowest, on the other side when there is no room.
+  // lowest, clear of the line on that side.
   auto mark = [&](int x, int y, float v, bool above) {
     u8g2_DrawDisc(g(), x, y, 3, U8G2_DRAW_ALL);
     char s[12];
@@ -880,7 +904,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     const int w = text_w(s);
     int lx = x - w / 2;
     lx = lx < x0 ? x0 : (lx + w > kX1 ? kX1 - w : lx);
-    const int base = above ? (y - 6 < kY0 ? y + 13 : y - 6) : (y + 13 > 112 ? y - 6 : y + 13);
+    const int base = above ? y - 6 : y + 13;
     text(lx, base, s);
   };
   mark(max_x, max_y, max_v, true);
@@ -960,8 +984,7 @@ void draw_summary_minimal(const Readings &r) {
     int value;
   } figures[] = {
       {half / 2, "CO2", "ppm", r.co2_present, r.co2_ok, r.co2},
-      {half + (W - half) / 2, "PM2.5", kUgm3, r.pm_present, r.pm_ok,
-       static_cast<int>(r.pm25 + 0.5f)},
+      {half + (W - half) / 2, "PM2.5", pm_unit(), r.pm_present, r.pm_ok, pm_shown(r.pm25)},
   };
   for (int i = 0; i < 2; ++i) {
     const auto &f = figures[i];
@@ -1020,7 +1043,7 @@ void draw_summary_minimal(const Readings &r) {
   if (slot == 0 && r.co2_ok) {
     snprintf(moved, sizeof(moved), "%d", r.co2);
   } else if (slot == 1 && r.pm_ok) {
-    snprintf(moved, sizeof(moved), "%d", static_cast<int>(r.pm25 + 0.5f));
+    snprintf(moved, sizeof(moved), "%d", pm_shown(r.pm25));
   }
   const int kItems = slot >= 0 ? 4 : 3;
   constexpr int kDropW = 9;
@@ -1032,7 +1055,7 @@ void draw_summary_minimal(const Readings &r) {
       {t, fahrenheit ? kDegF : kDegC, false},
       {rh, "%", true},
       {hpa, "hPa", false},
-      {moved, slot == 0 ? "ppm" : kUgm3, false},
+      {moved, slot == 0 ? "ppm" : pm_unit(), false},
   };
   int widths[4];
   int total = 0;
@@ -1351,11 +1374,12 @@ void draw_home(const Readings &r) {
   case ui_model::View::Pm25: {
     set_figure_rect(1, 0, kHomeTop, W, H - kHomeTop);
     const int step = r.pm_ok ? ui_model::pm25_step(r.pm25) : 0;
-    const int pm = static_cast<int>(r.pm25 + 0.5f);
+    const int pm = pm_shown(r.pm25);
     if (s_state.settings.minimal) {
-      draw_glance_minimal("PM2.5", kUgm3, r.pm_present, r.pm_ok, pm, ui_model::pm25_face(step));
+      draw_glance_minimal("PM2.5", pm_unit(), r.pm_present, r.pm_ok, pm,
+                          ui_model::pm25_face(step));
     } else {
-      draw_glance("PM2.5", kUgm3, r.pm_present, r.pm_ok, pm, ui_model::pm25_band_name(step));
+      draw_glance("PM2.5", pm_unit(), r.pm_present, r.pm_ok, pm, ui_model::pm25_band_name(step));
     }
     break;
   }
@@ -1374,12 +1398,17 @@ void draw_home(const Readings &r) {
   case ui_model::View::Pm25Trend: {
     char cur[16] = "-";
     if (r.pm_ok) {
-      snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.pm25 + 0.5f));
+      snprintf(cur, sizeof(cur), "%d", pm_shown(r.pm25));
     }
+    // GO IAQS Good limit: 10 ug/m3.
+    const bool aqi = pm_aqi();
+    const float step = aqi ? 10.0f : 5.0f;
     if (s_state.settings.minimal) {
-      draw_trend_minimal("PM2.5", kUgm3, cur, s_trends[kPm25][span], 5, 10, false);
+      draw_trend_minimal("PM2.5", pm_unit(), cur, s_trends[kPm25][span], step,
+                         to_plot(10.0f, 1.0f, 0.0f, aqi), false, false, 1.0f, 0.0f, aqi);
     } else {
-      draw_trend("PM2.5", "PM2.5", kUgm3, cur, s_trends[kPm25][span], 5);
+      draw_trend("PM2.5", "PM2.5", pm_unit(), cur, s_trends[kPm25][span], step, false, 1.0f, 0.0f,
+                 aqi);
     }
     break;
   }
@@ -1700,7 +1729,8 @@ void update_text(const StatusShown &s, char *pct, size_t n, const char *&line,
 
 // Status page of CO2 calibration or Firmware update (ui_model): the state in
 // large type, a detail line, a bar while an image downloads; middle returns
-// to Settings while the action goes on.
+// to Settings while the action goes on, or cancels a calibration that has not
+// started.
 void draw_status() {
   const ui_model::Item item = s_state.status_item;
   settings_header(ui_model::item_name(item));
@@ -1724,7 +1754,10 @@ void draw_status() {
     u8g2_DrawFrame(g(), x, 80, kBarW, 10);
     box(x + 2, 82, (kBarW - 4) * s_status_shown.percent_step / 10, 6);
   }
-  middle_legend("back");
+  middle_legend(s_status_shown.cal == CalState::Waiting &&
+                        item == ui_model::Item::Co2Calibration
+                    ? "cancel"
+                    : "back");
 }
 
 // Touch test (ui_model): the touches of each pad since the page opened.
@@ -2185,6 +2218,9 @@ Redraw apply_presses(Pad first) {
     if (r.start_calibration) {
       sensors_calibrate_co2();
     }
+    if (r.leave_calibration) {
+      sensors_cancel_co2_calibration();
+    }
     if (r.start_update && !s_state.settings.offline) {
       ota_request();
     }
@@ -2208,6 +2244,7 @@ Redraw apply_presses(Pad first) {
   if (changed) {
     frontlight_set(s_state.settings.frontlight);
     touch_set_led_timeout(kPadLedSeconds[s_state.settings.pad_led_idx % kPadLedCount]);
+    sensors_set_abc_days(kAbcDays[s_state.settings.abc_idx % kAbcCount]);
     settings_save(s_state.settings);
   }
   if (s_state.settings.cloud != cloud_before) {
@@ -2466,6 +2503,7 @@ void ui_start(QueueHandle_t pads) {
            mac[4], mac[5]);
   frontlight_set(s_state.settings.frontlight);
   touch_set_led_timeout(kPadLedSeconds[s_state.settings.pad_led_idx % kPadLedCount]);
+  sensors_set_abc_days(kAbcDays[s_state.settings.abc_idx % kAbcCount]);
   if (!epaper::init()) {
     ESP_LOGE(TAG, "e-paper init failed, UI not started");
     return;

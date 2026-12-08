@@ -37,8 +37,6 @@ constexpr uint32_t kTaskStack = 6144;
 constexpr uint32_t kCalPollMs = 5000; // as SensorManager::calibrate_co2()
 constexpr int kCalPolls = 12;
 constexpr uint32_t kCalDelayMs = 60000; // from the request to the start
-// S8 automatic baseline calibration period: 8 days, the gen 9 default.
-constexpr int kAbcHours = 8 * 24;
 
 i2c_master_bus_handle_t s_bus = nullptr;
 SHT40 *s_sht = nullptr;
@@ -47,6 +45,7 @@ SPL07_003 *s_spl = nullptr;
 CO2Sensor *s_co2 = nullptr;
 S8 *s_s8 = nullptr; // s_co2 when it is an S88
 std::atomic<int64_t> s_cal_requested_us{0};
+std::atomic<int> s_abc_hours{-1}; // requested ABC period; -1: none yet
 std::atomic<int64_t> s_cal_started_us{0};
 std::atomic<CalState> s_cal_state{CalState::Idle};
 PMSensor *s_pm = nullptr;
@@ -91,10 +90,6 @@ CO2Sensor *find_co2() {
   auto *s8 = new S8(*uart);
   if (s8->init()) {
     s_s8 = s8;
-    // Writes only when the sensor holds another period.
-    if (!s8->set_abc_period(kAbcHours)) {
-      ESP_LOGW(TAG, "S8 ABC period not set");
-    }
     return s8;
   }
   delete s8;
@@ -229,6 +224,10 @@ void run_calibration(uint32_t &since_poll_ms, int &polls) {
       return;
     }
     s_cal_started_us = now;
+    CalState waiting = CalState::Waiting;
+    if (!s_cal_state.compare_exchange_strong(waiting, CalState::Running)) {
+      return; // cancelled
+    }
     bool started = false;
     if (s_s8 != nullptr) {
       started = s_s8->set_baseline_calibration();
@@ -265,6 +264,20 @@ void run_calibration(uint32_t &since_poll_ms, int &polls) {
   }
 }
 
+// Writes a newly requested ABC period to the S8 (the driver skips the write
+// when the sensor already holds it).
+void apply_abc(int &applied_hours) {
+  const int hours = s_abc_hours.load();
+  if (s_s8 == nullptr || hours < 0 || hours == applied_hours) {
+    return;
+  }
+  if (s_s8->set_abc_period(hours)) {
+    applied_hours = hours;
+  } else {
+    ESP_LOGW(TAG, "S8 ABC period not set");
+  }
+}
+
 void sensor_task(void *) {
   detect();
   const float interval_s = board::kSgpSampleMs / 1000.0f;
@@ -275,7 +288,9 @@ void sensor_task(void *) {
   uint32_t since_publish_ms = board::kMeasureMs;
   uint32_t since_cal_poll_ms = 0;
   int cal_polls = -1;
+  int abc_hours = -1;
   while (true) {
+    apply_abc(abc_hours);
     sample_sgp41();
     run_calibration(since_cal_poll_ms, cal_polls);
     if (since_publish_ms >= board::kMeasureMs) {
@@ -307,7 +322,14 @@ void sensors_calibrate_co2() {
   s_cal_state = CalState::Waiting;
 }
 
+void sensors_cancel_co2_calibration() {
+  CalState waiting = CalState::Waiting;
+  s_cal_state.compare_exchange_strong(waiting, CalState::Idle);
+}
+
 CalState sensors_calibration_state() { return s_cal_state.load(); }
+
+void sensors_set_abc_days(int days) { s_abc_hours = days * 24; }
 
 int sensors_calibration_seconds_left() {
   const CalState state = s_cal_state.load();

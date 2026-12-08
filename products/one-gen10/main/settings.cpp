@@ -29,6 +29,8 @@ constexpr const char *kKeyLedMode = "led_mode";
 constexpr const char *kKeyLedLevel = "led_level";
 constexpr const char *kKeyAlert = "alert";
 constexpr const char *kKeyPadLed = "pad_led";
+constexpr const char *kKeyAbc = "abc";
+constexpr const char *kKeyUsAqi = "us_aqi";
 
 uint8_t get_u8(nvs_handle_t h, const char *key, uint8_t fallback, uint8_t limit) {
   uint8_t v = fallback;
@@ -58,6 +60,8 @@ Settings settings_load() {
   s.led_level = get_u8(h, kKeyLedLevel, s.led_level, kLedLevelCount);
   s.alert = get_u8(h, kKeyAlert, 1, 2) != 0;
   s.pad_led_idx = get_u8(h, kKeyPadLed, s.pad_led_idx, kPadLedCount);
+  s.abc_idx = get_u8(h, kKeyAbc, s.abc_idx, kAbcCount);
+  s.us_aqi = get_u8(h, kKeyUsAqi, 0, 2) != 0;
   nvs_close(h);
   return s;
 }
@@ -80,6 +84,8 @@ void settings_save(const Settings &s) {
   nvs_set_u8(h, kKeyLedLevel, s.led_level);
   nvs_set_u8(h, kKeyAlert, s.alert ? 1 : 0);
   nvs_set_u8(h, kKeyPadLed, s.pad_led_idx);
+  nvs_set_u8(h, kKeyAbc, s.abc_idx);
+  nvs_set_u8(h, kKeyUsAqi, s.us_aqi ? 1 : 0);
   if (nvs_commit(h) != ESP_OK) {
     ESP_LOGW(TAG, "NVS commit failed");
   }

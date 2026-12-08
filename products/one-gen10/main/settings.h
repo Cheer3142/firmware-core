@@ -24,6 +24,8 @@ struct Settings {
   uint8_t led_level = 2;   // LED bar brightness: index into kLedBrightness
   bool alert = true;       // air quality alert on Home
   uint8_t pad_led_idx = 0; // pad LED timeout: index into kPadLedSeconds
+  uint8_t abc_idx = 1;     // S8 ABC period: index into kAbcDays
+  bool us_aqi = false;     // PM2.5 shown as US AQI, else in ug/m3
 };
 
 // LED bar modes, in the order the Settings item cycles them.
@@ -37,6 +39,10 @@ inline constexpr uint8_t kLedModeCount = 4;
 // 0..255 scale.
 inline constexpr uint8_t kLedLevelCount = 4;
 inline constexpr uint8_t kLedBrightness[kLedLevelCount] = {51, 128, 191, 255};
+
+// S8 automatic baseline calibration period in days; 0 turns it off.
+inline constexpr uint8_t kAbcCount = 6;
+inline constexpr uint16_t kAbcDays[kAbcCount] = {1, 8, 30, 90, 180, 0};
 
 // Pad LEDs go dark after this long without a touch; 0 keeps them lit.
 inline constexpr uint8_t kPadLedCount = 4;

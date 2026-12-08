@@ -27,9 +27,15 @@ enum class CalState : uint8_t { Idle, Waiting, Running, Done, Failed, NoSensor }
 // kCalDelayMs. The sensor task then polls the sensor every kCalPollMs and
 // gives up after kCalPolls polls.
 void sensors_calibrate_co2();
+// Cancels a calibration that is still waiting; one already running goes on.
+void sensors_cancel_co2_calibration();
 CalState sensors_calibration_state();
 // Waiting: seconds until the calibration starts. Running: seconds until it
 // gives up (kCalPolls * kCalPollMs from its start). Otherwise 0.
 int sensors_calibration_seconds_left();
+
+// Sets the S8 automatic baseline calibration period (0 turns it off). The
+// sensor task writes it once the S8 is found, and only when it differs.
+void sensors_set_abc_days(int days);
 
 #endif // ONE_GEN10_SENSORS_H

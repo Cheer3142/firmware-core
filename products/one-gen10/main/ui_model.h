@@ -46,6 +46,8 @@ enum class Item : uint8_t {
   Co2Calibration, // baseline calibration to 400 ppm
   FirmwareUpdate, // update check now
   FactoryReset,   // erases WiFi and settings, then restarts
+  Co2Abc,         // S8 automatic baseline calibration period
+  PmUnit,         // PM2.5 in ug/m3 or US AQI
   Count
 };
 inline constexpr int kItemCount = static_cast<int>(Item::Count);
@@ -54,12 +56,13 @@ inline constexpr int kItemCount = static_cast<int>(Item::Count);
 inline constexpr Item kMainItems[] = {Item::Exit, Item::Display, Item::Network,
                                       Item::Maintenance};
 inline constexpr Item kDisplayItems[] = {
-    Item::Back,    Item::Theme,   Item::Layout,   Item::Frontlight, Item::LedBar,  Item::LedLevel,
-    Item::PadLeds, Item::Alert,   Item::TempUnit, Item::Refresh,    Item::PlotSpan};
+    Item::Back,    Item::Theme,    Item::Layout,  Item::Frontlight, Item::LedBar,
+    Item::LedLevel, Item::PadLeds, Item::Alert,   Item::TempUnit,   Item::PmUnit,
+    Item::Refresh, Item::PlotSpan};
 inline constexpr Item kNetworkItems[] = {Item::Back, Item::WifiSetup, Item::Wifi, Item::Cloud};
-inline constexpr Item kMaintenanceItems[] = {Item::Back, Item::FirmwareUpdate,
-                                             Item::Co2Calibration, Item::TouchTest,
-                                             Item::FactoryReset};
+inline constexpr Item kMaintenanceItems[] = {Item::Back,      Item::FirmwareUpdate,
+                                             Item::Co2Calibration, Item::Co2Abc,
+                                             Item::TouchTest, Item::FactoryReset};
 inline constexpr int kMainCount = sizeof(kMainItems) / sizeof(kMainItems[0]);
 inline constexpr int kDisplayCount = sizeof(kDisplayItems) / sizeof(kDisplayItems[0]);
 inline constexpr int kNetworkCount = sizeof(kNetworkItems) / sizeof(kNetworkItems[0]);
@@ -108,6 +111,7 @@ struct Result {
   bool switch_portal = false; // stop it and start the other way
   bool restart = false;      // offline mode changed: save and restart
   bool start_calibration = false; // start a CO2 baseline calibration
+  bool leave_calibration = false; // left its Status page: cancel it if still waiting
   bool start_update = false;      // check for a firmware update now
   bool factory_reset = false;     // erase WiFi and settings, then restart
 };

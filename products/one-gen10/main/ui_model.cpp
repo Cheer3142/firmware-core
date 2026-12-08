@@ -22,6 +22,8 @@ constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d"};
 constexpr const char *kLedModeNames[kLedModeCount] = {"Off", "CO2", "PM2.5", "GO IAQS"};
 constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High", "Max"};
 constexpr const char *kPadLedNames[kPadLedCount] = {"Always on", "10 s", "30 s", "60 s"};
+constexpr const char *kAbcNames[kAbcCount] = {"1 day",   "8 days",   "30 days",
+                                              "90 days", "180 days", "Off"};
 
 // Upper limits of each level (inclusive), from the AirGradient LED bar
 // documentation; above the last limit is the last level.
@@ -76,6 +78,12 @@ Redraw change(Item item, Settings &s) {
     return Redraw::Partial;
   case Item::PadLeds:
     s.pad_led_idx = static_cast<uint8_t>((s.pad_led_idx + 1) % kPadLedCount);
+    return Redraw::Partial;
+  case Item::Co2Abc:
+    s.abc_idx = static_cast<uint8_t>((s.abc_idx + 1) % kAbcCount);
+    return Redraw::Partial;
+  case Item::PmUnit:
+    s.us_aqi = !s.us_aqi;
     return Redraw::Partial;
   default:
     return Redraw::None;
@@ -200,6 +208,7 @@ Result handle(State &state, Input input) {
   if (state.screen == Screen::Status) {
     if (input == Input::Middle) {
       state.screen = Screen::Settings;
+      r.leave_calibration = state.status_item == Item::Co2Calibration;
       r.redraw = Redraw::Fast;
     }
     return r;
@@ -396,6 +405,10 @@ const char *item_name(Item item) {
     return "Firmware update";
   case Item::FactoryReset:
     return "Factory reset";
+  case Item::Co2Abc:
+    return "CO2 ABC";
+  case Item::PmUnit:
+    return "PM unit";
   default:
     return "";
   }
@@ -435,6 +448,10 @@ const char *item_value(Item item, const Settings &s) {
     return "Open";
   case Item::PadLeds:
     return kPadLedNames[s.pad_led_idx % kPadLedCount];
+  case Item::Co2Abc:
+    return kAbcNames[s.abc_idx % kAbcCount];
+  case Item::PmUnit:
+    return s.us_aqi ? "US AQI" : "\xc2\xb5g/m\xc2\xb3";
   case Item::Co2Calibration:
     return "Start";
   case Item::FirmwareUpdate:

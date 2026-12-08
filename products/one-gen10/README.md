@@ -160,8 +160,14 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 - **Back button:** as on gen 9, held 2 s it shows the factory reset prompt
   with the seconds left (8 down to 1); held 10 s it erases WiFi and settings
   and restarts. Released earlier, the page that was shown returns.
-- **CO2 ABC:** at boot the S8 automatic baseline calibration period is set to
-  8 days (192 h), as on gen 9. Factory reset leaves the S8 baseline as it is.
+- **CO2 ABC:** Settings > Maintenance > CO2 ABC sets the S8 automatic
+  baseline calibration period: 1, 8 (default, as on gen 9), 30, 90 or 180
+  days, or Off. It is written at boot and on change, only when the sensor
+  holds another period. Factory reset leaves the S8 baseline as it is.
+- **PM unit:** Settings > Display > PM unit shows PM2.5 in µg/m³ or as US AQI
+  (2024 EPA breakpoints, `air_quality::pm25_to_us_aqi`) on Summary, the PM2.5
+  view and its plot, limit line included. Levels, faces and the LED bar
+  still follow µg/m³.
 - **Settings:** three slots; left and right scroll and wrap around, middle
   changes the centre item or leaves on Exit. The pad legend names left and
   right only; the middle pad is a dot. A name too wide for its slot
@@ -176,11 +182,13 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   title, shows only the item name in the side slots and the pad legend as
   symbols), Frontlight (Off / Low / Med / High), LED bar (CO2 / PM2.5 /
   GO IAQS / Off), LED brightness (Low / Med / High / Max: 20, 50, 75, 100%),
-  Pad light, Unhealthy alert (On / Off), Temp unit, Update every (5 s to 1 min),
+  Pad light, Unhealthy alert (On / Off), Temp unit, PM unit (µg/m³ / US AQI),
+  Update every (5 s to 1 min),
   Graph range (1 h / 24 h / 7 d). Network: WiFi setup, Connection (Online / Offline; Offline
   turns WiFi and cloud off and restarts), Cloud (On / Off). Maintenance:
   Firmware update (checks now, cloud on or off), CO2 calibration (baseline to
-  400 ppm), Touch test (counts each pad's touches; hold middle to leave) and
+  400 ppm), CO2 ABC, Touch test (counts each pad's touches; hold middle to
+  leave) and
   Factory reset (erases WiFi and settings, then restarts).
   Pages opened from a group return to it. Connection, Cloud, Layout, CO2
   calibration,
@@ -190,7 +198,8 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   outdoors and step away, then calibrating with the seconds left, done or
   failed; checking,
   download percent with a bar, up to date, no WiFi or failed); middle returns
-  to Settings while the action goes on. Values are saved in NVS namespace `ui`.
+  to Settings while the action goes on; during the countdown it cancels the
+  calibration instead. Values are saved in NVS namespace `ui`.
 - **Back to Home:** holding the middle pad for 1 s returns to the Home view
   from any page (closing WiFi setup, dropping a Confirm); on Home it returns
   to the first view (Summary) with a full refresh, which clears ghosting.
