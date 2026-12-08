@@ -49,8 +49,8 @@ using ui_model::Redraw;
 constexpr int W = epaper::kWidth;
 constexpr int H = epaper::kHeight;
 constexpr int M = 4;           // side margin
-constexpr int kTitleBase = 16; // title baseline
-constexpr int kRuleY = 20;     // rule under the Settings and WiFi setup titles
+constexpr int kTitleBase = 15; // title baseline
+constexpr int kRuleY = 21;     // rule under the Settings and WiFi setup titles
 constexpr uint32_t kTaskStack = 6144;
 constexpr uint32_t kLedTaskStack = 3072;
 constexpr uint32_t kIdleWaitMs = 1000;
@@ -279,7 +279,7 @@ void header_bar(int x, int y, int w, int h) {
   u8g2_SetDrawColor(g(), 0);
 }
 
-constexpr int kColumnHeaderH = 19; // summary CO2 / PM2.5 header
+constexpr int kColumnHeaderH = 21; // summary CO2 / PM2.5 header
 
 // Five cells across the full width, split by 2 px gaps: a 14 px header with
 // the name and unit, the value centred below. With `moved` 0 (CO2) or 1
@@ -356,10 +356,10 @@ void figure_column(int x, int y, int w, int h, const char *label, const char *un
                    bool ok, int value) {
   header_bar(x, y, w, kColumnHeaderH);
   u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
-  text(x + 4, y + 17, label);
+  text(x + 6, y + 18, label);
   if (present) {
     u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-    text_right(x + w - 4, y + 14, unit);
+    text_right(x + w - 6, y + 15, unit);
   }
   u8g2_SetDrawColor(g(), 1);
   const int cx = x + w / 2;
@@ -425,7 +425,7 @@ void iaqs_column(int x, int y, int w, int h, int score) {
   char cat[16];
   iaqs_category_text(cat, sizeof(cat), score);
   u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
-  text(x + 4, y + 17, cat);
+  text(x + 6, y + 18, cat);
   u8g2_SetDrawColor(g(), 1);
   iaqs_figure(x + w / 2, y + h - 3, score);
 }
@@ -436,7 +436,7 @@ void iaqs_column(int x, int y, int w, int h, int score) {
 // reading, which moves to the strip in place of VOC and NOx.
 void draw_summary(const Readings &r) {
   constexpr int kFiguresY = kHomeTop;
-  constexpr int kFiguresH = 62;
+  constexpr int kFiguresH = 64;
   home_header();
 
   int score = -1;
@@ -799,14 +799,14 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
   const int label_w = text_w(label);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text(M + label_w + 5, kNameBase, kSpanNames[span]);
-  u8g2_SetFont(g(), u8g2_font_logisoso24_tr);
+  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
   const int current_w = text_w(current);
-  text_right(W - M, kNameBase + 6, current);
+  text_right(W - M, kNameBase, current);
   u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-  text_right(W - M - current_w - 4, kNameBase + 6, unit);
+  text_right(W - M - current_w - 3, kNameBase, unit);
 
   constexpr int kX1 = W - M - 3;
-  constexpr int kY0 = kNameBase + 18;
+  constexpr int kY0 = kNameBase + 14;
   constexpr int kY1 = 106;
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text(M + 2, H - 2, kSpanAxes[span].labels[0]);
@@ -1141,14 +1141,11 @@ void draw_system(const Readings &r) {
     u8g2_SetFont(g(), u8g2_font_helvR08_tr);
     const int label_w = text_w(rows[i][0]);
     text(M, base, rows[i][0]);
-    u8g2_SetFont(g(), u8g2_font_helvB10_tr);
-    if (text_w(rows[i][1]) > W - 2 * M - label_w - 8) {
-      u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-    }
+    u8g2_SetFont(g(), u8g2_font_helvB08_tf);
     const int value_w = text_w(rows[i][1]);
     text_right(W - M, base, rows[i][1]);
     // Dot leader from the label to the value.
-    for (int x = M + label_w + 4; x <= W - M - value_w - 4; x += 3) {
+    for (int x = M + label_w + 6; x <= W - M - value_w - 6; x += 3) {
       u8g2_DrawPixel(g(), x, base);
     }
   }
@@ -1520,20 +1517,20 @@ void draw_slot(int x, int w, int item_index, bool centre) {
   if (!centre && s_state.settings.minimal) {
     // Minimal layout: a side slot names its item only, centred.
     u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-    slot_name(cx, kTop + kSlotH / 2 + 4, w - 6, ui_model::item_name(item));
+    slot_name(cx, kTop + kSlotH / 2 + 4, w - 10, ui_model::item_name(item));
     return;
   }
   const char *value = ui_model::item_value(item, s_state.settings);
   if (value[0] == '\0') {
     // No value: the name alone, centred in the slot.
     u8g2_SetFont(g(), centre ? u8g2_font_helvB10_tr : u8g2_font_helvR08_tr);
-    slot_name(cx, kTop + kSlotH / 2 + 4, w - 6, ui_model::item_name(item));
+    slot_name(cx, kTop + kSlotH / 2 + 4, w - 10, ui_model::item_name(item));
     u8g2_SetDrawColor(g(), 1);
     return;
   }
   u8g2_SetFont(g(), centre ? u8g2_font_helvB08_tf : u8g2_font_helvR08_tr);
-  slot_name(cx, kTop + 19, w - 6, ui_model::item_name(item));
-  fit_value_font(value, w - 6, centre ? 0 : 1);
+  slot_name(cx, kTop + 19, w - 10, ui_model::item_name(item));
+  fit_value_font(value, w - 10, centre ? 0 : 1);
   text_centre(cx, kTop + (centre ? 52 : 48), value);
   u8g2_SetDrawColor(g(), 1);
 }
