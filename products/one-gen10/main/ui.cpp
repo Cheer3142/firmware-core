@@ -488,7 +488,7 @@ void draw_glance_minimal(const char *label, const char *unit, bool present, bool
   text(name_x, kNameBase, label);
 
   if (!present) {
-    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB14_tr);
     text_centre(kAreaCx, kFaceCy + 7, "Sensor not found");
     return;
   }
@@ -525,7 +525,7 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
   const int area_w = W - M - area_x;
   const int area_cx = area_x + area_w / 2;
   if (!present) {
-    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB14_tr);
     text_centre(area_cx, 66, "Sensor not found");
     box(M, kFootY, W - 2 * M, 2);
     return;
@@ -587,6 +587,56 @@ constexpr SpanAxis kSpanAxes[kSpanCount] = {
     {5, {"-24 h", "-18 h", "-12 h", "-6 h", "now"}},
     {8, {"-7 d", nullptr, "-5 d", nullptr, "-3 d", nullptr, "-1 d", "now"}},
 };
+
+// Highest and lowest points of a plotted line (x < 0: none).
+struct PlotExtremes {
+  int max_x = -1, max_y = 0, min_x = -1, min_y = 0;
+  float max_v = 0, min_v = 0;
+};
+
+// Draws the points of t as a line `thick` px thick (2 or 3), the newest at x1 and the others
+// x_step apart to its left; a value v (after to_plot) sits at bottom - (v - axis_lo) * y_scale.
+// A point after a gap starts with a square.
+PlotExtremes plot_line(const Trend &t, int x1, float x_step, int bottom, float axis_lo,
+                       float y_scale, int thick, float scale, float offset, bool aqi) {
+  PlotExtremes e;
+  const int n = t.size();
+  bool have_prev = false;
+  int px = 0, py = 0;
+  for (int i = 0; i < n; ++i) {
+    float v;
+    if (!t.at(i, v)) {
+      have_prev = false;
+      continue;
+    }
+    v = to_plot(v, scale, offset, aqi);
+    const int x = x1 - static_cast<int>((n - 1 - i) * x_step + 0.5f);
+    const int y = bottom - static_cast<int>((v - axis_lo) * y_scale + 0.5f);
+    if (have_prev) {
+      for (int d = -1; d <= thick - 2; ++d) {
+        u8g2_DrawLine(g(), px, py + d, x, y + d);
+      }
+    } else {
+      box(x - (thick - 2), y - 1, thick, thick);
+    }
+    if (e.max_x < 0 || v > e.max_v) {
+      e.max_v = v, e.max_x = x, e.max_y = y;
+    }
+    if (e.min_x < 0 || v < e.min_v) {
+      e.min_v = v, e.min_x = x, e.min_y = y;
+    }
+    have_prev = true;
+    px = x;
+    py = y;
+  }
+  return e;
+}
+
+// "Collecting data" centred on (cx, cy), for a plot with no points yet.
+void collecting_data(int cx, int cy) {
+  u8g2_SetFont(g(), u8g2_font_helvB12_tf);
+  text_centre(cx, cy + 5, "Collecting data");
+}
 
 // One reading over the chosen span. Top row: name, (min max) of the span,
 // current value and unit. When the row is too wide the name falls back to
@@ -712,8 +762,7 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
   }
 
   if (!have_data) {
-    u8g2_SetFont(g(), u8g2_font_helvB12_tf);
-    text_centre((kX0 + kX1) / 2, (kY0 + kY1) / 2 + 5, "Collecting data");
+    collecting_data((kX0 + kX1) / 2, (kY0 + kY1) / 2);
     return;
   }
   float axis_lo = 0;
@@ -725,31 +774,9 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
   snprintf(lim, sizeof(lim), "%.0f", static_cast<double>(axis_lo));
   text_right(kX0 - 3, kY1, lim);
 
-  const int n = t.size();
   const float x_step = static_cast<float>(kX1 - kX0 - 2) / (Trend::kPoints - 1);
   const float y_scale = static_cast<float>(kY1 - 2 - kY0) / (axis_hi - axis_lo);
-  bool have_prev = false;
-  int px = 0;
-  int py = 0;
-  for (int i = 0; i < n; ++i) {
-    float v;
-    if (!t.at(i, v)) {
-      have_prev = false;
-      continue;
-    }
-    v = to_plot(v, scale, offset, aqi);
-    const int x = kX1 - static_cast<int>((n - 1 - i) * x_step + 0.5f);
-    const int y = kY1 - 2 - static_cast<int>((v - axis_lo) * y_scale + 0.5f);
-    if (have_prev) {
-      u8g2_DrawLine(g(), px, py, x, y);
-      u8g2_DrawLine(g(), px, py - 1, x, y - 1);
-    } else {
-      box(x, y - 1, 2, 2);
-    }
-    have_prev = true;
-    px = x;
-    py = y;
-  }
+  plot_line(t, kX1, x_step, kY1 - 2, axis_lo, y_scale, 2, scale, offset, aqi);
 }
 
 // Minimal layout of a trend: no frame, grid or axis figures. The name and the
@@ -788,8 +815,7 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
   float lo = 0;
   float hi = 0;
   if (!t.range(lo, hi)) {
-    u8g2_SetFont(g(), u8g2_font_helvB12_tf);
-    text_centre(W / 2, (kY0 + kY1) / 2 + 5, "Collecting data");
+    collecting_data(W / 2, (kY0 + kY1) / 2);
     return;
   }
   lo = to_plot(lo, scale, offset, aqi);
@@ -862,37 +888,9 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     text(M, base, avg_s);
   }
 
-  bool have_prev = false;
-  int px = 0, py = 0;
-  int max_x = -1, max_y = 0, min_x = -1, min_y = 0;
-  float max_v = 0, min_v = 0;
-  for (int i = 0; i < n; ++i) {
-    float v;
-    if (!t.at(i, v)) {
-      have_prev = false;
-      continue;
-    }
-    v = to_plot(v, scale, offset, aqi);
-    const int x = kX1 - static_cast<int>((n - 1 - i) * x_step + 0.5f);
-    const int y = y_of(v);
-    if (have_prev) {
-      for (int d = -1; d <= 1; ++d) {
-        u8g2_DrawLine(g(), px, py + d, x, y + d);
-      }
-    } else {
-      box(x - 1, y - 1, 3, 3);
-    }
-    if (max_x < 0 || v > max_v) {
-      max_v = v, max_x = x, max_y = y;
-    }
-    if (min_x < 0 || v < min_v) {
-      min_v = v, min_x = x, min_y = y;
-    }
-    have_prev = true;
-    px = x;
-    py = y;
-  }
-  if (max_x < 0 || flat) {
+  const PlotExtremes e =
+      plot_line(t, kX1, x_step, line_bottom, axis_lo, y_scale, 3, scale, offset, aqi);
+  if (e.max_x < 0 || flat) {
     return; // flat line: the current value says it all
   }
   // A disc with its figure: above for the highest point, below for the
@@ -907,9 +905,9 @@ void draw_trend_minimal(const char *label, const char *unit, const char *current
     const int base = above ? y - 6 : y + 13;
     text(lx, base, s);
   };
-  mark(max_x, max_y, max_v, true);
+  mark(e.max_x, e.max_y, e.max_v, true);
   if (show_min) {
-    mark(min_x, min_y, min_v, false);
+    mark(e.min_x, e.min_y, e.min_v, false);
   }
 }
 
@@ -1184,7 +1182,7 @@ void draw_score_full(const Readings &r) {
     constexpr int kLetterBox = 22;
     box(kRightX, 34, kLetterBox, kLetterBox);
     u8g2_SetDrawColor(g(), 0);
-    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB14_tr);
     const char letter[2] = {ui_model::goiaqs_letter(score), '\0'};
     text_centre(kRightX + kLetterBox / 2, 34 + 18, letter);
     u8g2_SetDrawColor(g(), 1);
@@ -1293,7 +1291,7 @@ void draw_score_minimal(const Readings &r) {
       upper[i] = (cat[i] >= 'a' && cat[i] <= 'z') ? static_cast<char>(cat[i] - 32) : cat[i];
     }
     snprintf(upper + i, sizeof(upper) - i, " (%c)", ui_model::goiaqs_letter(score));
-    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB14_tr);
     text(kRightX, 56, upper);
   } else {
     u8g2_SetFont(g(), u8g2_font_helvB10_tr);
@@ -1575,7 +1573,7 @@ void settings_title() {
     return;
   }
   const int base = simple ? kTitleBase - 2 : kTitleBase;
-  u8g2_SetFont(g(), simple ? u8g2_font_helvR08_tr : u8g2_font_helvB14_tf);
+  u8g2_SetFont(g(), simple ? u8g2_font_helvR08_tr : u8g2_font_helvB14_tr);
   text(M, base, "Settings");
   if (!group) {
     return;
@@ -1743,7 +1741,7 @@ void draw_status() {
   } else {
     update_text(s_status_shown, pct, sizeof(pct), line, detail);
   }
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tr);
   text_centre(W / 2, 50, line);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_centre(W / 2, 68, detail);
@@ -1787,7 +1785,7 @@ int s_reset_left = 0;
 void show_reset_prompt(epaper::Refresh mode) {
   u8g2_ClearBuffer(g());
   u8g2_SetDrawColor(g(), 1);
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tr);
   text_centre(W / 2, 30, "Factory reset");
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_centre(W / 2, 46, "Keep pressing the back button for");
@@ -1804,7 +1802,7 @@ void show_reset_prompt(epaper::Refresh mode) {
 void factory_reset() {
   u8g2_ClearBuffer(g());
   u8g2_SetDrawColor(g(), 1);
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tr);
   text_centre(W / 2, 62, "Factory reset");
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_centre(W / 2, 82, "WiFi and settings erased. Restarting...");
@@ -1893,7 +1891,7 @@ void draw_two_answers(const char *item, const char *question, const char *detail
   text_right(W - M, kTitleBase - 2, item);
   box(M, kRuleY, W - 2 * M, 4);
 
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tr);
   text_centre(W / 2, 46, question);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_centre(W / 2, 62, detail);
@@ -1952,7 +1950,7 @@ void draw_wifi_setup() {
   s_switching_shown = switching;
   const bool hotspot = s_state.setup_hotspot;
   if (!s_state.settings.minimal) {
-    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB14_tr);
     text(M, kTitleBase, "WiFi setup");
   }
   // Top right: the way that is open, with its icon; the Minimal layout keeps
@@ -2011,7 +2009,7 @@ void draw_wifi_setup() {
       line1 = "The monitor is offline";
       line2 = "Set Network > Connection to Online";
     }
-    u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+    u8g2_SetFont(g(), u8g2_font_helvB14_tr);
     text_centre(W / 2, 62, line1);
     u8g2_SetFont(g(), u8g2_font_helvR08_tr);
     text_centre(W / 2, 82, line2);
@@ -2177,7 +2175,7 @@ ui_model::Input to_input(Pad pad) {
 void show_restart() {
   u8g2_ClearBuffer(g());
   u8g2_SetDrawColor(g(), 1);
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tr);
   text_centre(W / 2, 62, "Restarting...");
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_centre(W / 2, 82, s_state.settings.offline ? "WiFi off" : "WiFi on");
@@ -2305,12 +2303,12 @@ bool data_due() {
 void draw_boot(const char *line1, const char *line2) {
   u8g2_ClearBuffer(g());
   u8g2_SetDrawColor(g(), 1);
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tr);
   text(M, kTitleBase, "AirGradient ONE");
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_right(W - M, kTitleBase - 2, esp_app_get_description()->version);
   box(M, kRuleY, W - 2 * M, 4);
-  u8g2_SetFont(g(), u8g2_font_helvB14_tf);
+  u8g2_SetFont(g(), u8g2_font_helvB14_tr);
   text_centre(W / 2, 62, line1);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
   text_centre(W / 2, 82, line2);
