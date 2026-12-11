@@ -13,6 +13,7 @@
 
 #include "ag_log.h"
 #include "screens/ooa_home_screen.h"
+#include "screens/ooa_settings_screen.h"
 
 #include <algorithm>
 #include <cstring>
@@ -69,6 +70,12 @@ bool DisplayService::set_frontlight_brightness(uint8_t percent) {
     return false;
   }
   return _frontlight->set_brightness(percent);
+}
+
+void DisplayService::set_refresh_interval_ms(uint32_t interval_ms) {
+  _values_mutex.lock();
+  _policy.set_interval_ms(interval_ms);
+  _values_mutex.unlock();
 }
 
 bool DisplayService::start() {
@@ -142,10 +149,11 @@ uint32_t DisplayService::refresh_if_due() {
   const bool ok = show_frame(values, refresh);
   _values_mutex.lock();
   _policy.finished(refresh, ok, RTOS::get_time_ms());
+  const uint32_t retry_ms = _policy.interval_ms();
   _values_mutex.unlock();
   if (!ok) {
     AG_LOGW(TAG, "Display refresh failed");
-    return RefreshPolicy::INTERVAL_MS;
+    return retry_ms;
   }
   return UINT32_MAX;
 }
@@ -168,6 +176,15 @@ bool DisplayService::show_frame(const DisplayValues &values, Refresh refresh) {
     break;
   case Screen::System:
     draw_system_screen(_renderer, values);
+    break;
+  case Screen::Settings:
+    draw_settings_screen(_renderer, values);
+    break;
+  case Screen::TouchTest:
+    draw_touch_test_screen(_renderer, values);
+    break;
+  case Screen::Confirm:
+    draw_confirm_screen(_renderer, values);
     break;
   }
   // Only the 250 visible rows of the tile-aligned framebuffer go to the panel.

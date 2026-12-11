@@ -34,8 +34,8 @@ TEST_CASE("Interval updates are partial and wait for the interval",
   // Later updates merge, wait for the interval and stay partial.
   CHECK(policy.request(Refresh::Partial, false));
   CHECK_FALSE(policy.request(Refresh::Partial, false));
-  CHECK(policy.wait_ms(1000) == RefreshPolicy::INTERVAL_MS - 1000);
-  CHECK(draw(policy, RefreshPolicy::INTERVAL_MS) == Refresh::Partial);
+  CHECK(policy.wait_ms(1000) == RefreshPolicy::DEFAULT_INTERVAL_MS - 1000);
+  CHECK(draw(policy, RefreshPolicy::DEFAULT_INTERVAL_MS) == Refresh::Partial);
 }
 
 TEST_CASE("Immediate requests skip the interval and keep their refresh",
@@ -79,10 +79,10 @@ TEST_CASE("A full refresh follows the full interval and a failure",
   const uint64_t failed_at = FULL + 2;
   policy.request(Refresh::Partial, true);
   CHECK(draw(policy, failed_at, false) == Refresh::Partial);
-  CHECK(policy.wait_ms(failed_at + 1) == RefreshPolicy::INTERVAL_MS - 1);
-  CHECK(draw(policy, failed_at + RefreshPolicy::INTERVAL_MS) == Refresh::Full);
+  CHECK(policy.wait_ms(failed_at + 1) == RefreshPolicy::DEFAULT_INTERVAL_MS - 1);
+  CHECK(draw(policy, failed_at + RefreshPolicy::DEFAULT_INTERVAL_MS) == Refresh::Full);
   policy.request(Refresh::Partial, true);
-  CHECK(draw(policy, failed_at + RefreshPolicy::INTERVAL_MS + 1) == Refresh::Partial);
+  CHECK(draw(policy, failed_at + RefreshPolicy::DEFAULT_INTERVAL_MS + 1) == Refresh::Partial);
 }
 
 TEST_CASE("Resetting pending requests keeps the image on the glass",

@@ -35,7 +35,7 @@ public:
   };
 
   // The services and settings must outlive the orchestrator.
-  Orchestrator(RtosQueueHandle events, Services services, const Settings &settings);
+  Orchestrator(RtosQueueHandle events, Services services, Settings &settings);
   Orchestrator(const Orchestrator &) = delete;
   Orchestrator &operator=(const Orchestrator &) = delete;
 
@@ -50,12 +50,15 @@ private:
   void handle_sensor_data(const SensorData &data);
   void handle_touch(const TouchEvent &touch);
   void update_display(ui_model::Redraw redraw = ui_model::Redraw::None);
+  // Applies the saved settings that drive services: frontlight and refresh
+  // interval.
+  void apply_settings();
 
   Measures _readings{};
   UIManager _ui_manager;
   RtosQueueHandle _events;
   Services _svc;
-  const Settings &_settings;
+  Settings &_settings;
 };
 
 #endif // OOA_ORCHESTRATOR_H

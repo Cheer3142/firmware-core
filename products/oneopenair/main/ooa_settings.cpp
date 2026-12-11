@@ -19,6 +19,8 @@ constexpr char KEY_DISPLAY_BRIGHTNESS[] = "db";
 constexpr char KEY_COMPENSATED_VALUES[] = "dcv";
 constexpr char KEY_LED_MODE[] = "lm";
 constexpr char KEY_LED_BRIGHTNESS[] = "lbb";
+constexpr char KEY_DISPLAY_REFRESH[] = "dri";
+constexpr char KEY_PLOT_SPAN[] = "psp";
 constexpr char KEY_ABC_DAYS[] = "cad";
 constexpr char KEY_TVOC_OFFSET[] = "tlo";
 constexpr char KEY_NOX_OFFSET[] = "nlo";
@@ -47,6 +49,15 @@ const char *endpoint_for_log(const std::string &value) {
     return "<redacted>";
   }
   return value.c_str();
+}
+
+template <size_t N> bool is_choice(int value, const std::array<int, N> &choices) {
+  for (const int choice : choices) {
+    if (value == choice) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool valid_country(const std::string &value) {
@@ -80,6 +91,10 @@ bool valid_settings(const SettingsData &settings) {
   }
   if (!in_range(static_cast<int>(settings.led_mode), static_cast<int>(LedMode::Co2),
                 static_cast<int>(LedMode::Off))) {
+    return false;
+  }
+  if (!is_choice(settings.display_refresh_interval, DISPLAY_REFRESH_SECONDS) ||
+      !is_choice(settings.plot_span, PLOT_SPAN_MINUTES)) {
     return false;
   }
 
@@ -166,6 +181,13 @@ bool save_presentation(ConfigStore &store, const SettingsData &settings,
   }
   if (!write_int_setting(store, KEY_LED_BRIGHTNESS, previous.led_bar_brightness,
                          settings.led_bar_brightness, write_all)) {
+    return false;
+  }
+  if (!write_int_setting(store, KEY_DISPLAY_REFRESH, previous.display_refresh_interval,
+                         settings.display_refresh_interval, write_all)) {
+    return false;
+  }
+  if (!write_int_setting(store, KEY_PLOT_SPAN, previous.plot_span, settings.plot_span, write_all)) {
     return false;
   }
   return true;
@@ -270,6 +292,22 @@ bool update_allowed(SettingsSource source, const SettingsData &current,
 
 } // namespace
 
+const char *settings_update_result_name(SettingsUpdateResult result) {
+  switch (result) {
+  case SettingsUpdateResult::Applied:
+    return "Applied";
+  case SettingsUpdateResult::Unchanged:
+    return "Unchanged";
+  case SettingsUpdateResult::Forbidden:
+    return "Forbidden";
+  case SettingsUpdateResult::Invalid:
+    return "Invalid";
+  case SettingsUpdateResult::StorageError:
+    return "StorageError";
+  }
+  return "";
+}
+
 Settings::Settings(ConfigStore &store) : _store(store) {}
 
 const SettingsData &Settings::data() const { return _data; }
@@ -279,11 +317,12 @@ bool Settings::equals(const SettingsData &target) const { return _data == target
 void Settings::print() const {
   AG_LOGI(TAG,
           "country=%s temperature_unit=%d pm_standard=%d display_brightness=%d "
-          "display_compensated_values=%d led_mode=%d led_bar_brightness=%d",
+          "display_compensated_values=%d led_mode=%d led_bar_brightness=%d "
+          "display_refresh_interval=%d plot_span=%d",
           _data.country.c_str(), static_cast<int>(_data.temperature_unit),
           static_cast<int>(_data.pm_standard), _data.display_brightness,
           _data.display_compensated_values, static_cast<int>(_data.led_mode),
-          _data.led_bar_brightness);
+          _data.led_bar_brightness, _data.display_refresh_interval, _data.plot_span);
   AG_LOGI(TAG,
           "co2_abc_days=%d tvoc_learning_offset=%d nox_learning_offset=%d "
           "extended_pm_measures=%d",
@@ -328,6 +367,14 @@ ConfigStoreResult Settings::load() {
   if (record_read(status, _store.get_int(KEY_LED_BRIGHTNESS, value)) &&
       in_range(value, 0, MAX_BRIGHTNESS)) {
     _data.led_bar_brightness = value;
+  }
+  if (record_read(status, _store.get_int(KEY_DISPLAY_REFRESH, value)) &&
+      is_choice(value, DISPLAY_REFRESH_SECONDS)) {
+    _data.display_refresh_interval = value;
+  }
+  if (record_read(status, _store.get_int(KEY_PLOT_SPAN, value)) &&
+      is_choice(value, PLOT_SPAN_MINUTES)) {
+    _data.plot_span = value;
   }
 
   if (record_read(status, _store.get_int(KEY_ABC_DAYS, value)) &&

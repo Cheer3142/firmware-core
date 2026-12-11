@@ -9,14 +9,17 @@
 
 #include "ooa_home_screen.h"
 
+#include "air_quality.h"
+#include "ooa_screen_draw.h"
+
 #include <cmath>
 #include <cstdio>
+#include <variant>
 
 namespace {
 
-constexpr uint8_t INK = 0;   // black
-constexpr uint8_t PAPER = 1; // white
-constexpr int MARGIN = 4;
+using namespace screen_draw;
+
 constexpr int HOME_TOP = 15;        // first row below the rule under the view marks
 constexpr int COLUMN_HEADER_H = 21; // Summary CO2 and PM2.5 header
 constexpr int FIGURES_H = 64;       // Summary CO2 and PM2.5 columns
@@ -25,6 +28,8 @@ constexpr int GLANCE_FOOT_Y = 99;   // top of the glance level band
 
 const char *const UNIT_DEG_C = "\xc2\xb0"
                                "C";
+const char *const UNIT_DEG_F = "\xc2\xb0"
+                               "F";
 const char *const UNIT_UGM3 = "\xc2\xb5g/m\xc2\xb3";
 
 // The plot of a trend screen; an empty plot for other screens.
@@ -34,15 +39,36 @@ const Plot &plot_of(const DisplayValues &values) {
   return trend != nullptr ? trend->plot : EMPTY_PLOT;
 }
 
-int width(u8g2_t &r) { return u8g2_GetDisplayWidth(&r); }
-int height(u8g2_t &r) { return u8g2_GetDisplayHeight(&r); }
-int text_width(u8g2_t &r, const char *s) { return u8g2_GetUTF8Width(&r, s); }
-void text(u8g2_t &r, int x, int baseline, const char *s) { u8g2_DrawUTF8(&r, x, baseline, s); }
-void text_right(u8g2_t &r, int right, int baseline, const char *s) {
-  text(r, right - text_width(r, s), baseline, s);
+const char *temperature_unit(bool fahrenheit) { return fahrenheit ? UNIT_DEG_F : UNIT_DEG_C; }
+
+const char *pm25_unit(bool us_aqi) { return us_aqi ? "US AQI" : UNIT_UGM3; }
+
+// PM2.5 as a whole number in µg/m³ or as its US AQI, or "-" when invalid.
+void format_pm25(char *out, size_t size, const PMData &reading, bool us_aqi) {
+  if (!reading.is_pm_25_valid()) {
+    std::snprintf(out, size, "-");
+    return;
+  }
+  if (us_aqi) {
+    const int aqi = air_quality::pm25_to_us_aqi(reading.pm_25);
+    if (aqi == air_quality::INVALID_AQI) {
+      std::snprintf(out, size, "-");
+    } else {
+      std::snprintf(out, size, "%d", aqi);
+    }
+    return;
+  }
+  std::snprintf(out, size, "%ld", std::lround(reading.pm_25));
 }
-void text_centre(u8g2_t &r, int cx, int baseline, const char *s) {
-  text(r, cx - text_width(r, s) / 2, baseline, s);
+
+// Temperature with one decimal in the chosen unit, or "-" when invalid.
+void format_temperature(char *out, size_t size, const TempHumData &reading, bool fahrenheit) {
+  if (!reading.is_temp_valid()) {
+    std::snprintf(out, size, "-");
+    return;
+  }
+  const float value = fahrenheit ? reading.temperature * 9.0f / 5.0f + 32.0f : reading.temperature;
+  std::snprintf(out, size, "%.1f", static_cast<double>(value));
 }
 
 // Whole number, or "-" when the value is invalid.
@@ -98,11 +124,9 @@ void figure_column(u8g2_t &r, int x, int y, int w, const char *label, const char
 
 // Five cells across the full width, split by 2 px gaps: a header with the
 // name and unit, the value centred below.
-void reading_strip(u8g2_t &r, int y, const Measures &m) {
-  char temp[16] = "-";
-  if (m.temp_hum_a.is_temp_valid()) {
-    std::snprintf(temp, sizeof(temp), "%.1f", m.temp_hum_a.temperature);
-  }
+void reading_strip(u8g2_t &r, int y, const Measures &m, bool fahrenheit) {
+  char temp[16];
+  format_temperature(temp, sizeof(temp), m.temp_hum_a, fahrenheit);
   char rh[16];
   char hpa[16];
   char voc[16];
@@ -114,7 +138,7 @@ void reading_strip(u8g2_t &r, int y, const Measures &m) {
   format_int(nox, sizeof(nox), m.tvoc_nox.is_nox_index_valid(),
              static_cast<float>(m.tvoc_nox.nox_index));
   char temp_label[16];
-  std::snprintf(temp_label, sizeof(temp_label), "TEMP %s", UNIT_DEG_C);
+  std::snprintf(temp_label, sizeof(temp_label), "TEMP %s", temperature_unit(fahrenheit));
   const char *const labels[] = {temp_label, "RH %", "hPa", "VOC", "NOx"};
   const char *const values[] = {temp, rh, hpa, voc, nox};
   constexpr int CELLS = 5;
@@ -137,11 +161,6 @@ void reading_strip(u8g2_t &r, int y, const Measures &m) {
   }
 }
 
-void begin(u8g2_t &r) {
-  u8g2_SetFontMode(&r, 1);
-  u8g2_SetDrawColor(&r, INK);
-}
-
 // Name, short name and unit of a trend view.
 struct TrendLabels {
   const char *name;
@@ -149,12 +168,12 @@ struct TrendLabels {
   const char *unit;
 };
 
-TrendLabels trend_labels(Screen screen) {
+TrendLabels trend_labels(Screen screen, bool fahrenheit, bool us_aqi) {
   switch (screen) {
   case Screen::Pm25Trend:
-    return {"PM2.5", "PM2.5", UNIT_UGM3};
+    return {"PM2.5", "PM2.5", pm25_unit(us_aqi)};
   case Screen::TempTrend:
-    return {"Temperature", "Temp", UNIT_DEG_C};
+    return {"Temperature", "Temp", temperature_unit(fahrenheit)};
   case Screen::RhTrend:
     return {"Humidity", "RH", "%"};
   default:
@@ -168,14 +187,10 @@ void trend_current(char *out, size_t size, const DisplayValues &values) {
   const Measures &m = values.readings;
   switch (values.screen) {
   case Screen::Pm25Trend:
-    format_int(out, size, m.pm_a.is_pm_25_valid(), m.pm_a.pm_25);
+    format_pm25(out, size, m.pm_a, values.us_aqi);
     return;
   case Screen::TempTrend:
-    if (m.temp_hum_a.is_temp_valid()) {
-      std::snprintf(out, size, "%.1f", m.temp_hum_a.temperature);
-    } else {
-      std::snprintf(out, size, "-");
-    }
+    format_temperature(out, size, m.temp_hum_a, values.fahrenheit);
     return;
   case Screen::RhTrend:
     format_int(out, size, m.temp_hum_a.is_hum_valid(), m.temp_hum_a.humidity);
@@ -215,7 +230,7 @@ void format_plot_value(char *out, size_t size, const Plot &plot, float value) {
 // their words, then they are left out.
 void trend_header(u8g2_t &r, int base, const DisplayValues &values, bool have_data, float lo,
                   float hi) {
-  const TrendLabels labels = trend_labels(values.screen);
+  const TrendLabels labels = trend_labels(values.screen, values.fahrenheit, values.us_aqi);
   char current[16];
   trend_current(current, sizeof(current), values);
   const int w = width(r);
@@ -318,13 +333,14 @@ void draw_summary_screen(u8g2_t &renderer, const DisplayValues &values) {
   char co2[16];
   char pm25[16];
   format_int(co2, sizeof(co2), m.co2.is_valid(), static_cast<float>(m.co2.co2));
-  format_int(pm25, sizeof(pm25), m.pm_a.is_pm_25_valid(), m.pm_a.pm_25);
+  format_pm25(pm25, sizeof(pm25), m.pm_a, values.us_aqi);
   const int w = width(renderer);
   const int half = (w - 2) / 2;
   figure_column(renderer, 0, HOME_TOP, half, "CO2", "ppm", co2);
-  figure_column(renderer, half + 2, HOME_TOP, w - half - 2, "PM2.5", UNIT_UGM3, pm25);
+  figure_column(renderer, half + 2, HOME_TOP, w - half - 2, "PM2.5", pm25_unit(values.us_aqi),
+                pm25);
   u8g2_DrawBox(&renderer, half, HOME_TOP + COLUMN_HEADER_H, 2, FIGURES_H - COLUMN_HEADER_H);
-  reading_strip(renderer, HOME_TOP + FIGURES_H + 1, m);
+  reading_strip(renderer, HOME_TOP + FIGURES_H + 1, m, values.fahrenheit);
 }
 
 void draw_glance_screen(u8g2_t &renderer, const DisplayValues &values) {
@@ -335,10 +351,14 @@ void draw_glance_screen(u8g2_t &renderer, const DisplayValues &values) {
   const Measures &m = values.readings;
   const bool co2 = values.screen == Screen::Co2Glance;
   const char *label = co2 ? "CO2" : "PM2.5";
-  const char *unit = co2 ? "ppm" : UNIT_UGM3;
+  const char *unit = co2 ? "ppm" : pm25_unit(values.us_aqi);
   const bool valid = co2 ? m.co2.is_valid() : m.pm_a.is_pm_25_valid();
   char value[16];
-  format_int(value, sizeof(value), valid, co2 ? static_cast<float>(m.co2.co2) : m.pm_a.pm_25);
+  if (co2) {
+    format_int(value, sizeof(value), m.co2.is_valid(), static_cast<float>(m.co2.co2));
+  } else {
+    format_pm25(value, sizeof(value), m.pm_a, values.us_aqi);
+  }
 
   u8g2_SetFont(&renderer, u8g2_font_logisoso24_tr);
   const int label_w = text_width(renderer, label);

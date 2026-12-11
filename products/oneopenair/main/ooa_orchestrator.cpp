@@ -26,7 +26,7 @@ constexpr char SENSOR_LOG_TAG[] = "OneOpenAir";
 
 } // namespace
 
-Orchestrator::Orchestrator(RtosQueueHandle events, Services services, const Settings &settings)
+Orchestrator::Orchestrator(RtosQueueHandle events, Services services, Settings &settings)
     : _events(events), _svc(services), _settings(settings) {}
 
 void Orchestrator::record_sensor_reading(const SensorData &reading) {
@@ -62,8 +62,16 @@ void Orchestrator::update_display(ui_model::Redraw redraw) {
   _svc.display_service.update(_ui_manager.build_update(_readings, RTOS::get_time_ms(), redraw));
 }
 
+void Orchestrator::apply_settings() {
+  const SettingsData &data = _settings.data();
+  _svc.display_service.set_frontlight_brightness(static_cast<uint8_t>(data.display_brightness));
+  _svc.display_service.set_refresh_interval_ms(
+      static_cast<uint32_t>(data.display_refresh_interval) * 1000u);
+}
+
 bool Orchestrator::start() {
-  _svc.display_service.set_frontlight_brightness(_settings.data().display_brightness);
+  _ui_manager.set_settings(_settings.data());
+  apply_settings();
 
   if (!_svc.display_service.start()) {
     AG_LOGW(TAG, "Failed to start display service task");
@@ -98,7 +106,22 @@ void Orchestrator::set_device_info(const DeviceInfo &device) {
 
 void Orchestrator::handle_touch(const TouchEvent &touch) {
   AG_LOGI(TAG, "Touch %s %s", touch_pad_name(touch.pad), touch_action_name(touch.action));
+  // The Settings page edits the values in effect, including changes from
+  // other sources.
+  _ui_manager.set_settings(_settings.data());
   const ui_model::Result result = _ui_manager.handle_touch(touch);
+  if (result.settings_changed || result.reset_settings) {
+    const SettingsUpdateResult saved =
+        result.reset_settings ? _settings.reset()
+                              : _settings.update(SettingsSource::Local, _ui_manager.settings());
+    if (saved == SettingsUpdateResult::Applied) {
+      apply_settings();
+    } else if (saved != SettingsUpdateResult::Unchanged) {
+      AG_LOGW(TAG, "Settings change not saved (%s)", settings_update_result_name(saved));
+    }
+    // A refused change is not shown.
+    _ui_manager.set_settings(_settings.data());
+  }
   if (result.redraw != ui_model::Redraw::None) {
     update_display(result.redraw);
   }

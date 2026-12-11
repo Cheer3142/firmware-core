@@ -25,6 +25,9 @@ enum class Screen : uint8_t {
   TempTrend,  // temperature over the plot span
   RhTrend,    // humidity over the plot span
   System,     // serial number, model, firmware, uptime and last reset
+  Settings,   // the Settings carousel
+  TouchTest,  // the touches of each pad since the page opened
+  Confirm,    // a question with No and Yes
 };
 
 // How the panel shows a frame, weakest first.
@@ -46,6 +49,33 @@ struct Plot {
   uint16_t span_min = 60; // time from the oldest point to now, in minutes
 };
 
+// The Settings carousel: the centre item and its neighbours. Names and
+// values are string literals; an empty value shows the name alone.
+struct SettingsCarousel {
+  static constexpr int SLOTS = 3; // previous, centre, next
+  const char *group = "";         // shown as "Settings > group"; "" on the main items
+  const char *names[SLOTS] = {"", "", ""};
+  const char *values[SLOTS] = {"", "", ""};
+  bool back[SLOTS] = {}; // the item returns to the main items: drawn after a chevron
+  uint8_t position = 0;  // centre item, from 0
+  uint8_t count = 0;
+};
+
+// The Touch test page: the touches of the left, middle and right pad.
+struct TouchTestData {
+  static constexpr int PADS = 3;
+  int counts[PADS] = {};
+};
+
+// A Confirm page. Texts are string literals.
+struct ConfirmData {
+  const char *group = "";    // shown as "Settings > group"
+  const char *item = "";     // the item asked about, top right
+  const char *question = ""; // for example "Reset settings?"
+  const char *detail = "";   // what the action does
+  bool yes = false;          // Yes chosen, else No
+};
+
 // Data only some screens show, one kind per screen.
 struct GlanceData {
   const char *level = ""; // air quality level name; a string literal
@@ -59,7 +89,8 @@ struct SystemData {
   char sensors[48] = ""; // "All OK", or "Check " and the sensors to check
 };
 // Summary needs no data beyond the readings: std::monostate.
-using ScreenData = std::variant<std::monostate, GlanceData, TrendData, SystemData>;
+using ScreenData = std::variant<std::monostate, GlanceData, TrendData, SystemData, SettingsCarousel,
+                                TouchTestData, ConfirmData>;
 
 // What a screen shows.
 struct DisplayValues {
@@ -68,7 +99,10 @@ struct DisplayValues {
   // Position of this view among the Home views, for the marks at the top.
   uint8_t page = 0;
   uint8_t page_count = 1;
-  // The data of the glance, trend or System screen.
+  bool fahrenheit = false; // temperatures in °F, else °C
+  bool us_aqi = false;     // PM2.5 as US AQI, else µg/m³
+  // The data of the glance, trend, System, Settings, Touch test or Confirm
+  // screen.
   ScreenData data;
 };
 

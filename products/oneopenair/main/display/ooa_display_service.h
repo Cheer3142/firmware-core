@@ -23,6 +23,8 @@ public:
   bool init(EpaperPanel &panel, Frontlight *frontlight = nullptr);
   // Called from the orchestrator task. Applies immediately, independently of screen updates.
   bool set_frontlight_brightness(uint8_t percent);
+  // Called from the orchestrator task. How often sensor updates are drawn.
+  void set_refresh_interval_ms(uint32_t interval_ms);
   bool start();
   // Called by the orchestrator. The worker owns all rendering and panel transfers.
   // Snapshots that arrive before the worker draws merge into the latest values;

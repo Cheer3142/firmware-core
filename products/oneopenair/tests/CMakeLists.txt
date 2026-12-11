@@ -2,7 +2,9 @@ set(U8G2_DIR "${AIRGRADIENT_REPO_ROOT}/components/u8g2")
 file(GLOB U8G2_SOURCES CONFIGURE_DEPENDS "${U8G2_DIR}/src/*.c")
 add_library(oneopenair_test_u8g2 STATIC ${U8G2_SOURCES}
     "${U8G2_DIR}/fonts/u8g2_font_helvB08_tf.c"
+    "${U8G2_DIR}/fonts/u8g2_font_helvB10_tr.c"
     "${U8G2_DIR}/fonts/u8g2_font_helvB12_tf.c"
+    "${U8G2_DIR}/fonts/u8g2_font_helvB14_tf.c"
     "${U8G2_DIR}/fonts/u8g2_font_helvR08_tr.c"
     "${U8G2_DIR}/fonts/u8g2_font_logisoso16_tr.c"
     "${U8G2_DIR}/fonts/u8g2_font_logisoso24_tr.c"
@@ -29,6 +31,7 @@ add_executable(oneopenair_orchestrator_tests
     ../main/ui/ooa_ui_model.cpp
     ../main/ui/ooa_trend.cpp
     ../main/display/screens/ooa_home_screen.cpp
+    ../main/display/screens/ooa_settings_screen.cpp
     ../main/display/ooa_display_service.cpp
     ../main/display/ooa_refresh_policy.cpp
     ../main/sensor/ooa_gas_sampler.cpp

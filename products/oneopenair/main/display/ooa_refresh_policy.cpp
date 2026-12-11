@@ -43,7 +43,7 @@ Refresh RefreshPolicy::take(uint64_t now_ms) {
 }
 
 void RefreshPolicy::finished(Refresh used, bool ok, uint64_t now_ms) {
-  _next_interval_ms = now_ms + INTERVAL_MS;
+  _next_interval_ms = now_ms + _interval_ms;
   if (!ok) {
     // The glass may hold a mix of two images: the retry is a full refresh.
     _has_image = false;

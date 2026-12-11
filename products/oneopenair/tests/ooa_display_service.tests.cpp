@@ -206,12 +206,12 @@ TEST_CASE_METHOD(EventQueueFixture, "Sensor events coalesce on the Summary displ
   publish({.type = SensorType::TempHum, .temp_hum = {.humidity = 40}});
   publish({.type = SensorType::Pressure, .pressure = {1000}});
   CHECK(rtos.task_notifications == 2);
-  rtos.now_ms = RefreshPolicy::INTERVAL_MS - 1;
+  rtos.now_ms = RefreshPolicy::DEFAULT_INTERVAL_MS - 1;
   REQUIRE(DisplayServiceTestAccess::step(display) == 10);
   REQUIRE(panel.refreshes == 1);
 
   panel.during_refresh = [&] { publish({.type = SensorType::CO2, .co2 = {}}); };
-  rtos.now_ms = RefreshPolicy::INTERVAL_MS;
+  rtos.now_ms = RefreshPolicy::DEFAULT_INTERVAL_MS;
   DisplayServiceTestAccess::step(display);
   REQUIRE(panel.refreshes == 2);
   CHECK(rtos.task_notifications ==
@@ -228,12 +228,12 @@ TEST_CASE_METHOD(EventQueueFixture, "Sensor events coalesce on the Summary displ
 
   CHECK(panel.modes.back() == Refresh::Partial); // sensor updates after the first image
   panel.during_refresh = {};
-  rtos.now_ms = 2 * RefreshPolicy::INTERVAL_MS;
+  rtos.now_ms = 2 * RefreshPolicy::DEFAULT_INTERVAL_MS;
   DisplayServiceTestAccess::step(display);
   CHECK(panel.refreshes == 3);
   CHECK(co2_area() == co2_placeholder); // Failed CO2 sample arrived during refresh.
   CHECK(cell(2) == pressure);
-  rtos.now_ms = 3 * RefreshPolicy::INTERVAL_MS;
+  rtos.now_ms = 3 * RefreshPolicy::DEFAULT_INTERVAL_MS;
   CHECK(DisplayServiceTestAccess::step(display) == UINT32_MAX);
   CHECK(panel.refreshes == 3);
   publish({.type = SensorType::CO2, .co2 = {545}});
@@ -268,12 +268,12 @@ TEST_CASE_METHOD(EventQueueFixture,
     DisplayServiceTestAccess::attach_worker(service);
     service.update(UIManager{}.build_update({}, 0));
     panel.refresh_ok = false;
-    CHECK(DisplayServiceTestAccess::step(service) == RefreshPolicy::INTERVAL_MS);
+    CHECK(DisplayServiceTestAccess::step(service) == RefreshPolicy::DEFAULT_INTERVAL_MS);
     panel.refresh_ok = true;
-    rtos.now_ms = RefreshPolicy::INTERVAL_MS / 2;
-    CHECK(DisplayServiceTestAccess::step(service) == RefreshPolicy::INTERVAL_MS / 2);
+    rtos.now_ms = RefreshPolicy::DEFAULT_INTERVAL_MS / 2;
+    CHECK(DisplayServiceTestAccess::step(service) == RefreshPolicy::DEFAULT_INTERVAL_MS / 2);
     CHECK(panel.refreshes == 1);
-    rtos.now_ms = RefreshPolicy::INTERVAL_MS;
+    rtos.now_ms = RefreshPolicy::DEFAULT_INTERVAL_MS;
     CHECK(DisplayServiceTestAccess::step(service) == UINT32_MAX);
     CHECK(panel.refreshes == 2);
   }
@@ -299,7 +299,7 @@ TEST_CASE_METHOD(EventQueueFixture, "Immediate snapshots skip the interval and u
   // and uses its own refresh rather than the pending sensor update's.
   rtos.now_ms = 1000;
   service.update(reading);
-  CHECK(DisplayServiceTestAccess::step(service) == RefreshPolicy::INTERVAL_MS - 1000);
+  CHECK(DisplayServiceTestAccess::step(service) == RefreshPolicy::DEFAULT_INTERVAL_MS - 1000);
   service.update(partial);
   REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
   CHECK(panel.modes.back() == Refresh::Partial);
@@ -348,10 +348,10 @@ TEST_CASE_METHOD(EventQueueFixture, "A full refresh follows the full interval an
 
   panel.refresh_ok = false;
   service.update(partial);
-  CHECK(DisplayServiceTestAccess::step(service) == RefreshPolicy::INTERVAL_MS);
+  CHECK(DisplayServiceTestAccess::step(service) == RefreshPolicy::DEFAULT_INTERVAL_MS);
   CHECK(panel.modes.back() == Refresh::Partial);
   panel.refresh_ok = true;
-  rtos.now_ms += RefreshPolicy::INTERVAL_MS;
+  rtos.now_ms += RefreshPolicy::DEFAULT_INTERVAL_MS;
   REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
   CHECK(panel.modes.back() == Refresh::Full);
 }
@@ -420,4 +420,67 @@ TEST_CASE_METHOD(EventQueueFixture, "Trend and System views draw their content",
   service.update(system_update);
   REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
   CHECK(black_in(panel, 150, 16, 96, 80) > placeholders);
+}
+
+TEST_CASE_METHOD(EventQueueFixture, "The Settings screen fills the centre slot",
+                 "[oneopenair][display_service]") {
+  RecordingPanel panel;
+  DisplayService service;
+  REQUIRE(service.init(panel));
+  DisplayServiceTestAccess::attach_worker(service);
+  DisplayUpdate update{{Screen::Settings, {}}, {Refresh::Fast, true}};
+  DisplayValues &values = update.values;
+  SettingsCarousel carousel;
+  carousel.names[0] = "Exit";
+  carousel.names[1] = "Frontlight";
+  carousel.values[1] = "Med";
+  carousel.names[2] = "Temperature";
+  carousel.values[2] = "\xc2\xb0"
+                       "C";
+  carousel.position = 1;
+  carousel.count = 5;
+  values.data = carousel;
+  service.update(update);
+  REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
+  // The rule under the title, the filled centre slot with paper text, and
+  // the outlined side slots.
+  CHECK(panel.is_black(10, 22));
+  CHECK(panel.is_black(80, 32));
+  CHECK(black_in(panel, 74, 32, 100, 64) > 4000);
+  CHECK(panel.is_black(4, 50));
+  CHECK_FALSE(panel.is_black(30, 50));
+}
+
+TEST_CASE_METHOD(EventQueueFixture, "The Touch test and Confirm screens draw their pages",
+                 "[oneopenair][display_service]") {
+  RecordingPanel panel;
+  DisplayService service;
+  REQUIRE(service.init(panel));
+  DisplayServiceTestAccess::attach_worker(service);
+
+  DisplayUpdate touch_update{{Screen::TouchTest, {}}, {Refresh::Fast, true}};
+  touch_update.values.data = TouchTestData{};
+  service.update(touch_update);
+  REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
+  const unsigned zeros = black_in(panel, 0, 30, 250, 66);
+  CHECK(zeros > 0); // the three cells and their counts
+  touch_update.values.data = TouchTestData{{12, 345, 6789}};
+  service.update(touch_update);
+  REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
+  CHECK(black_in(panel, 0, 30, 250, 66) > zeros);
+
+  DisplayUpdate confirm_update{{Screen::Confirm, {}}, {Refresh::Fast, true}};
+  ConfirmData confirm{"Maintenance", "Reset settings", "Reset settings?", "Detail", false};
+  confirm_update.values.data = confirm;
+  service.update(confirm_update);
+  REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
+  // No is filled, Yes outlined.
+  const unsigned no_chosen_left = black_in(panel, 29, 74, 76, 22);
+  const unsigned no_chosen_right = black_in(panel, 145, 74, 76, 22);
+  CHECK(no_chosen_left > no_chosen_right);
+  confirm.yes = true;
+  confirm_update.values.data = confirm;
+  service.update(confirm_update);
+  REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
+  CHECK(black_in(panel, 145, 74, 76, 22) > black_in(panel, 29, 74, 76, 22));
 }

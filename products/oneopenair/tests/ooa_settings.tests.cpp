@@ -465,7 +465,7 @@ TEST_CASE("OneOpenAir reset persists every default regardless of current setting
   REQUIRE(settings.reset() == SettingsUpdateResult::Applied);
   CHECK(settings.equals(defaults));
   CHECK(store.commit_count == 1);
-  CHECK(store._ints.size() == 9);
+  CHECK(store._ints.size() == 11);
   CHECK(store._bools.size() == 5);
   CHECK(store._strings.size() == 3);
   CHECK(store._ints.at("db") == defaults.display_brightness);
@@ -509,3 +509,30 @@ TEST_CASE("A failed OneOpenAir reset keeps the active settings and permits retry
 }
 
 } // namespace
+
+TEST_CASE("OneOpenAir accepts only the Settings page choices for refresh and plot span",
+          "[oneopenair][settings]") {
+  FakeConfigStore store;
+  store.set_int("dri", 7);
+  store.set_int("psp", 24 * 60);
+  Settings settings(store);
+  REQUIRE(settings.load() == ConfigStoreResult::OK);
+  CHECK(settings.data().display_refresh_interval == 5);
+  CHECK(settings.data().plot_span == 24 * 60);
+
+  SettingsData target = settings.data();
+  target.display_refresh_interval = 30;
+  target.plot_span = 7 * 24 * 60;
+  REQUIRE(settings.update(SettingsSource::Local, target) == SettingsUpdateResult::Applied);
+  int saved = 0;
+  REQUIRE(store.get_int("dri", saved) == ConfigStoreResult::OK);
+  CHECK(saved == 30);
+  REQUIRE(store.get_int("psp", saved) == ConfigStoreResult::OK);
+  CHECK(saved == 7 * 24 * 60);
+
+  target.display_refresh_interval = 20;
+  CHECK(settings.update(SettingsSource::Local, target) == SettingsUpdateResult::Invalid);
+  target.display_refresh_interval = 30;
+  target.plot_span = 90;
+  CHECK(settings.update(SettingsSource::Local, target) == SettingsUpdateResult::Invalid);
+}

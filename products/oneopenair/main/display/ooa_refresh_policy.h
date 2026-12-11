@@ -20,8 +20,9 @@
 
 class RefreshPolicy {
 public:
-  // Interval updates are drawn at most this often.
-  static constexpr uint32_t INTERVAL_MS = 5000;
+  // Interval updates are drawn at most this often unless set_interval_ms()
+  // changes it.
+  static constexpr uint32_t DEFAULT_INTERVAL_MS = 5000;
   // A full refresh clears afterimages at least this often.
   static constexpr uint32_t FULL_INTERVAL_MS = 180000;
   // wait_ms() result when nothing is pending.
@@ -42,14 +43,19 @@ public:
   Refresh take(uint64_t now_ms);
 
   // Reports the refresh taken by take(). The next interval update waits
-  // INTERVAL_MS from now. A failure keeps the request pending and makes the
+  // the interval from now. A failure keeps the request pending and makes the
   // retry a full refresh.
   void finished(Refresh used, bool ok, uint64_t now_ms);
 
   // Forgets pending requests and the interval; keeps what is on the glass.
   void reset_pending();
 
+  // Sets how often interval updates are drawn, from the next one on.
+  void set_interval_ms(uint32_t interval_ms) { _interval_ms = interval_ms; }
+  uint32_t interval_ms() const { return _interval_ms; }
+
 private:
+  uint32_t _interval_ms = DEFAULT_INTERVAL_MS;
   bool _pending = false;
   Refresh _pending_refresh = Refresh::Partial;
   bool _pending_immediate = false;
