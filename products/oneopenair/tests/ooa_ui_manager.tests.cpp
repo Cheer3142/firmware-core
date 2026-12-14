@@ -21,8 +21,8 @@ TEST_CASE("The UI manager builds independent Summary snapshots", "[oneopenair][u
   const DisplayUpdate startup_update = ui.build_update(readings, 0);
   const DisplayValues &startup = startup_update.values;
   CHECK(startup.screen == Screen::Summary);
-  CHECK(startup.page == 0);
-  CHECK(startup.page_count == ui_model::VIEW_COUNT);
+  CHECK(startup.marks.current == 0);
+  CHECK(startup.marks.count == ui_model::VIEW_COUNT);
   CHECK(startup_update.refresh.refresh == Refresh::Partial);
   CHECK_FALSE(startup_update.refresh.immediate);
   CHECK_FALSE(startup.readings.co2.is_valid());
@@ -74,7 +74,7 @@ TEST_CASE("Glance snapshots name the view, its level and the refresh", "[oneopen
   ui.handle_touch({TouchPad::Right, TouchAction::Pressed});
   DisplayUpdate update = ui.build_update(readings, 0, ui_model::Redraw::Fast);
   CHECK(update.values.screen == Screen::Co2Glance);
-  CHECK(update.values.page == 1);
+  CHECK(update.values.marks.current == 1);
   CHECK(std::string(std::get<GlanceData>(update.values.data).level) == "Acceptable");
   CHECK(update.refresh.refresh == Refresh::Fast);
   CHECK(update.refresh.immediate);
@@ -82,7 +82,7 @@ TEST_CASE("Glance snapshots name the view, its level and the refresh", "[oneopen
   ui.handle_touch({TouchPad::Right, TouchAction::Pressed});
   update = ui.build_update(readings, 0, ui_model::Redraw::Partial);
   CHECK(update.values.screen == Screen::Pm25Glance);
-  CHECK(update.values.page == 2);
+  CHECK(update.values.marks.current == 2);
   CHECK(std::string(std::get<GlanceData>(update.values.data).level) == "Moderate");
   CHECK(update.refresh.refresh == Refresh::Partial);
 
@@ -167,7 +167,7 @@ TEST_CASE("The System snapshot carries the device and uptime", "[oneopenair][ui_
   show(ui, ui_model::View::System);
   const DisplayValues values = ui.build_update({}, 125 * 60 * 1000).values;
   CHECK(values.screen == Screen::System);
-  CHECK(values.page == ui_model::VIEW_COUNT - 1);
+  CHECK(values.marks.current == ui_model::VIEW_COUNT - 1);
   CHECK(std::string(std::get<SystemData>(values.data).device.serial) == "abc123");
   CHECK(std::string(std::get<SystemData>(values.data).device.model) == "I-10PSL-DE");
   CHECK(std::get<SystemData>(values.data).uptime_min == 125);

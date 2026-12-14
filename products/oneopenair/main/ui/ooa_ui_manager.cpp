@@ -199,8 +199,7 @@ DisplayUpdate UIManager::build_update(const Measures &readings, uint64_t now_ms,
   } else if (_state.page == ui_model::Page::Confirm) {
     values.screen = Screen::Confirm;
   } else {
-    values.page = static_cast<uint8_t>(_state.view);
-    values.page_count = static_cast<uint8_t>(ui_model::VIEW_COUNT);
+    values.marks = {static_cast<uint8_t>(_state.view), static_cast<uint8_t>(ui_model::VIEW_COUNT)};
   }
   switch (values.screen) {
   case Screen::Co2Glance:

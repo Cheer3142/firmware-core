@@ -87,11 +87,11 @@ void view_marks(u8g2_t &r, const DisplayValues &values) {
   constexpr int CURRENT_W = 2 * SIZE;
   constexpr int GAP = 4;
   constexpr int TOP = 2;
-  const int count = values.page_count;
+  const int count = values.marks.count;
   const int total_w = (count - 1) * (SIZE + GAP) + CURRENT_W;
   int x = (width(r) - total_w) / 2;
   for (int i = 0; i < count; ++i) {
-    if (i == values.page) {
+    if (i == values.marks.current) {
       u8g2_DrawBox(&r, x, TOP, CURRENT_W, SIZE);
       x += CURRENT_W + GAP;
     } else {

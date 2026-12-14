@@ -380,8 +380,7 @@ TEST_CASE_METHOD(EventQueueFixture, "Trend and System views draw their content",
 
   DisplayUpdate trend_update{{Screen::Co2Trend, {}}, {Refresh::Fast, true}};
   DisplayValues &trend = trend_update.values;
-  trend.page = 3;
-  trend.page_count = 8;
+  trend.marks = {3, 8};
   service.update(trend_update);
   REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
   const unsigned empty = black_in(panel, PLOT_X, PLOT_Y, PLOT_W, PLOT_H);
@@ -405,8 +404,7 @@ TEST_CASE_METHOD(EventQueueFixture, "Trend and System views draw their content",
 
   DisplayUpdate system_update{{Screen::System, {}}, {Refresh::Fast, true}};
   DisplayValues &system = system_update.values;
-  system.page = 7;
-  system.page_count = 8;
+  system.marks = {7, 8};
   service.update(system_update);
   REQUIRE(DisplayServiceTestAccess::step(service) == UINT32_MAX);
   const unsigned placeholders = black_in(panel, 150, 16, 96, 80);

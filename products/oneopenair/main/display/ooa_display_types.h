@@ -88,6 +88,13 @@ struct SystemData {
   uint32_t uptime_min = 0;
   char sensors[48] = ""; // "All OK", or "Check " and the sensors to check
 };
+// Position of the current view among the Home views, for the marks at the
+// top of each Home screen. The other screens ignore it.
+struct ViewMarks {
+  uint8_t current = 0;
+  uint8_t count = 1;
+};
+
 // Summary needs no data beyond the readings: std::monostate.
 using ScreenData = std::variant<std::monostate, GlanceData, TrendData, SystemData, SettingsCarousel,
                                 TouchTestData, ConfirmData>;
@@ -96,9 +103,7 @@ using ScreenData = std::variant<std::monostate, GlanceData, TrendData, SystemDat
 struct DisplayValues {
   Screen screen;
   Measures readings;
-  // Position of this view among the Home views, for the marks at the top.
-  uint8_t page = 0;
-  uint8_t page_count = 1;
+  ViewMarks marks;         // Home screens only
   bool fahrenheit = false; // temperatures in °F, else °C
   bool us_aqi = false;     // PM2.5 as US AQI, else µg/m³
   // The data of the glance, trend, System, Settings, Touch test or Confirm
