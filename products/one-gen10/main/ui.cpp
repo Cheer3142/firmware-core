@@ -221,7 +221,7 @@ const char *net_status_text(NetState state) {
   case NetState::ServerLost:
     return "Server lost";
   case NetState::NotRegistered:
-    return "Not registered";
+    return "Unregistered";
   case NetState::CloudOff:
     return "Cloud off";
   case NetState::Offline:

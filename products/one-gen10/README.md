@@ -41,7 +41,7 @@ Pads pressed meanwhile are dropped. Waits and timeouts are in
   signal bars (cellular) or aeroplane (offline); none while WiFi is
   starting. Next to it a cloud while the last fetch and upload succeeded.
   At the right a text for a state that needs attention: No WiFi, Server
-  lost, Not registered (HTTP 400), Cloud off or Offline.
+  lost, Unregistered (HTTP 400), Cloud off or Offline.
 
 ## Hardware
 
