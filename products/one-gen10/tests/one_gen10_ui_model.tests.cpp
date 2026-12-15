@@ -282,7 +282,7 @@ TEST_CASE("Alert fires when a metric enters Unhealthy or worse") {
 
 namespace {
 
-// One letter per LED, index 0 first: G Y O R P (purple) N (brown) W B V (violet)
+// One letter per LED, index 0 first: G Y O R P (purple) W B V (violet)
 // S (server-lost orange) A (GO IAQS Good blue), '.' for off.
 std::string led_string(const LedInput &in) {
   Rgb out[kLedCount];
@@ -301,8 +301,6 @@ std::string led_string(const LedInput &in) {
       str += 'R';
     } else if (c == Rgb{128, 0, 128}) {
       str += 'P';
-    } else if (c == Rgb{139, 69, 19}) {
-      str += 'N';
     } else if (c == Rgb{255, 255, 255}) {
       str += 'W';
     } else if (c == Rgb{0, 0, 255}) {
@@ -339,7 +337,7 @@ TEST_CASE("LED bar fills one LED per CO2 level from the last index") {
   REQUIRE(led_string(co2_input(1600)) == ".....RRRRRR");
   REQUIRE(led_string(co2_input(1900)) == "....RRRRRRR");
   REQUIRE(led_string(co2_input(2500)) == "...PPPPPPPP");
-  REQUIRE(led_string(co2_input(3500)) == "..NNNNNNNNN");
+  REQUIRE(led_string(co2_input(3500)) == "..PRPRPRPRP");
 }
 
 TEST_CASE("LED bar shows PM2.5 levels, nine LEDs at most") {
@@ -355,7 +353,7 @@ TEST_CASE("LED bar shows PM2.5 levels, nine LEDs at most") {
   in.pm25 = 150.0f;
   REQUIRE(led_string(in) == "..PPPPPPPPP");
   in.pm25 = 300.0f;
-  REQUIRE(led_string(in) == "..NNNNNNNNN");
+  REQUIRE(led_string(in) == "..PRPRPRPRP");
 }
 
 TEST_CASE("LED bar shows the GO IAQS score, 11 - score LEDs") {
@@ -540,12 +538,12 @@ TEST_CASE("Sensor status names every sensor that is missing or not reading") {
 }
 
 TEST_CASE("Faces follow the LED colour of each level") {
-  // CO2: green 1-2, yellow 3, orange 4-5, red 6-7, purple 8, brown 9.
+  // CO2: green 1-2, yellow 3, orange 4-5, red 6-7, purple 8, purple and red 9.
   const int co2_faces[] = {0, 0, 1, 2, 2, 3, 3, 4, 5};
   for (int step = 1; step <= 9; ++step) {
     REQUIRE(co2_face(step) == co2_faces[step - 1]);
   }
-  // PM2.5: green 1-2, yellow 3-4, orange 5-6, red 7-8, purple 9, brown 10.
+  // PM2.5: green 1-2, yellow 3-4, orange 5-6, red 7-8, purple 9, purple and red 10.
   const int pm_faces[] = {0, 0, 1, 1, 2, 2, 3, 3, 4, 5};
   for (int step = 1; step <= 10; ++step) {
     REQUIRE(pm25_face(step) == pm_faces[step - 1]);

@@ -615,7 +615,6 @@ constexpr Rgb kYellow{255, 255, 0};
 constexpr Rgb kOrange{255, 128, 0};
 constexpr Rgb kRed{255, 0, 0};
 constexpr Rgb kPurple{128, 0, 128};
-constexpr Rgb kBrown{139, 69, 19};
 constexpr Rgb kWhite{255, 255, 255};
 constexpr Rgb kBlue{0, 0, 255};
 constexpr Rgb kServerLostOrange{233, 183, 54};
@@ -625,7 +624,7 @@ constexpr Rgb kIaqsGood{0x64, 0x8E, 0xFF};
 constexpr Rgb kIaqsModerate{255, 128, 0};
 constexpr Rgb kIaqsUnhealthy{255, 0, 0};
 
-// Colour of each level; 'H' marks the top level, brown.
+// Colour of each level; 'H' marks the top level, purple and red in turn.
 constexpr char kCo2Colours[] = "GGYOORRPH";
 constexpr char kPm25Colours[] = "GGYYOORRPH";
 
@@ -639,8 +638,6 @@ Rgb colour_of(char c) {
     return kOrange;
   case 'R':
     return kRed;
-  case 'H':
-    return kBrown;
   default:
     return kPurple;
   }
@@ -711,7 +708,7 @@ void led_bar_frame(const LedInput &in, Rgb out[kLedCount]) {
       const char c = colours[step - 1];
       const int used = step < kMaxLevelLeds ? step : kMaxLevelLeds;
       for (int k = 0; k < used; ++k) {
-        out[kLedCount - 1 - k] = colour_of(c);
+        out[kLedCount - 1 - k] = c == 'H' ? (k % 2 == 0 ? kPurple : kRed) : colour_of(c);
       }
     }
   }

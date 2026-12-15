@@ -139,8 +139,8 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   and does not alert later. Settings > Display > Unhealthy alert Off turns it
   off.
 - **LED bar:** as on gen 9. The chosen metric fills one LED per level from the
-  last LED down (nine at most; green, yellow, orange, red, purple, brown for
-  the top level). LED 0 shows a connection problem: red for no
+  last LED down (nine at most; green, yellow, orange, red, purple, then purple and red
+  in turn for the top level). LED 0 shows a connection problem: red for no
   WiFi, orange for server lost, violet for not registered. Connecting, from
   start-up on: one white LED runs while WiFi joins and one green LED while
   the server is reached (100 ms per step); the result then fills the bar for

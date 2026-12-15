@@ -175,7 +175,7 @@ const char *co2_band_name(int step);
 const char *pm25_band_name(int step);
 
 // Face (0 Good .. 5 Hazardous) for a level, by its LED colour: green, yellow,
-// orange, red, purple, brown. -1 for no level (step 0).
+// orange, red, purple, purple and red. -1 for no level (step 0).
 int co2_face(int step);
 int pm25_face(int step);
 
