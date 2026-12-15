@@ -17,7 +17,7 @@ namespace ui_model {
 namespace {
 
 constexpr const char *kFrontlightNames[kFrontlightLevels] = {"Off", "Low", "Med", "High"};
-constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "1 min"};
+constexpr const char *kRefreshNames[kRefreshCount] = {"5 s", "15 s", "30 s", "60 s"};
 constexpr const char *kSpanNames[kSpanCount] = {"1 h", "24 h", "7 d"};
 constexpr const char *kLedModeNames[kLedModeCount] = {"Off", "CO2", "PM2.5", "GO IAQS"};
 constexpr const char *kLedLevelNames[kLedLevelCount] = {"Low", "Med", "High", "Max"};
@@ -32,14 +32,15 @@ constexpr float kPm25Limits[] = {5, 9, 20, 35.4f, 45, 55.4f, 100, 125.4f, 225.4f
 constexpr int kCo2Levels = sizeof(kCo2Limits) / sizeof(kCo2Limits[0]) + 1;    // 9
 constexpr int kPm25Levels = sizeof(kPm25Limits) / sizeof(kPm25Limits[0]) + 1; // 10
 
-// Level names by LED colour: green, yellow / orange, red, purple, and
-// alternating purple-red.
-constexpr const char *kCo2Names[kCo2Levels] = {"Good",      "Acceptable",     "Moderate",
-                                               "Moderate",  "Moderate",       "Unhealthy",
-                                               "Unhealthy", "Very unhealthy", "Hazardous"};
+// Level names per LED level: the CO2 category, and the US AQI category of
+// PM2.5. Each category ends on a level limit.
+constexpr const char *kCo2Names[kCo2Levels] = {
+    "Excellent",     "Excellent",     "Acceptable", "Not ideal",     "Not ideal",
+    "To be avoided", "To be avoided", "Unhealthy",  "Very unhealthy"};
 constexpr const char *kPm25Names[kPm25Levels] = {
-    "Excellent", "Good",      "Moderate",  "Moderate",       "Moderate",
-    "Moderate",  "Unhealthy", "Unhealthy", "Very unhealthy", "Hazardous"};
+    "Good",      "Good",      "Moderate",       "Moderate",       "Unhealthy (sensitive)",
+    "Unhealthy (sensitive)",  "Unhealthy",      "Unhealthy",      "Very unhealthy",
+    "Hazardous"};
 
 Redraw change(Item item, Settings &s) {
   switch (item) {
@@ -168,6 +169,8 @@ Result handle(State &state, Input input) {
       return r;
     }
     r.close_portal = state.screen == Screen::WifiSetup;
+    r.leave_calibration =
+        state.screen == Screen::Status && state.status_item == Item::Co2Calibration;
     state.screen = Screen::Home;
     r.redraw = Redraw::Fast;
     return r;
@@ -235,6 +238,18 @@ Result handle(State &state, Input input) {
     case Item::FactoryReset:
       r.factory_reset = true;
       break;
+    case Item::ResetSettings: {
+      Settings defaults;
+      defaults.offline = state.settings.offline;
+      defaults.cloud = state.settings.cloud;
+      state.settings = defaults;
+      r.settings_changed = true;
+      r.redraw = Redraw::Full;
+      if (!view_shown(state.view, state.settings)) {
+        state.view = View::Summary;
+      }
+      break;
+    }
     default: {
       const Redraw redraw = change(state.confirm_item, state.settings);
       r.settings_changed = redraw != Redraw::None;
@@ -317,7 +332,7 @@ Result handle(State &state, Input input) {
 bool needs_confirm(Item item) {
   return item == Item::Wifi || item == Item::Cloud || item == Item::Layout ||
          item == Item::Co2Calibration || item == Item::FirmwareUpdate ||
-         item == Item::FactoryReset;
+         item == Item::ResetSettings || item == Item::FactoryReset;
 }
 
 const char *confirm_question(Item item, const Settings &s) {
@@ -332,6 +347,8 @@ const char *confirm_question(Item item, const Settings &s) {
     return "Calibrate CO2?";
   case Item::FirmwareUpdate:
     return "Check for update?";
+  case Item::ResetSettings:
+    return "Reset settings?";
   case Item::FactoryReset:
     return "Factory reset?";
   default:
@@ -352,6 +369,8 @@ const char *confirm_detail(Item item, const Settings &s) {
     return "Put it outdoors; it starts after 60 s.";
   case Item::FirmwareUpdate:
     return s.offline ? "Needs WiFi: the monitor is offline." : "Restarts if a new one is found.";
+  case Item::ResetSettings:
+    return "Restores every setting to its default.";
   case Item::FactoryReset:
     return "Erases WiFi and settings, then restarts.";
   default:
@@ -372,11 +391,11 @@ const char *item_name(Item item) {
   case Item::Alert:
     return "Unhealthy alert";
   case Item::TempUnit:
-    return "Temp unit";
+    return "Temperature";
   case Item::Refresh:
-    return "Update every";
+    return "Display refresh";
   case Item::PlotSpan:
-    return "Graph range";
+    return "Plot span";
   case Item::Theme:
     return "Theme";
   case Item::Layout:
@@ -390,7 +409,7 @@ const char *item_name(Item item) {
   case Item::WifiSetup:
     return "WiFi setup";
   case Item::PadLeds:
-    return "Pad light";
+    return "Pad LEDs";
   case Item::Network:
     return "Network";
   case Item::Maintenance:
@@ -403,12 +422,14 @@ const char *item_name(Item item) {
     return "CO2 calibration";
   case Item::FirmwareUpdate:
     return "Firmware update";
+  case Item::ResetSettings:
+    return "Reset settings";
   case Item::FactoryReset:
     return "Factory reset";
   case Item::Co2Abc:
     return "CO2 ABC";
   case Item::PmUnit:
-    return "PM unit";
+    return "PM2.5 unit";
   default:
     return "";
   }
@@ -453,7 +474,7 @@ const char *item_value(Item item, const Settings &s) {
   case Item::PmUnit:
     return s.us_aqi ? "US AQI" : "\xc2\xb5g/m\xc2\xb3";
   case Item::Co2Calibration:
-    return "Start";
+    return "Open";
   case Item::FirmwareUpdate:
     return "Check";
   case Item::FactoryReset:
@@ -605,7 +626,8 @@ constexpr Rgb kGreen{0, 255, 0};
 constexpr Rgb kYellow{255, 255, 0};
 constexpr Rgb kOrange{255, 128, 0};
 constexpr Rgb kRed{255, 0, 0};
-constexpr Rgb kPurple{180, 0, 255};
+constexpr Rgb kPurple{128, 0, 128};
+constexpr Rgb kBrown{139, 69, 19};
 constexpr Rgb kWhite{255, 255, 255};
 constexpr Rgb kBlue{0, 0, 255};
 constexpr Rgb kServerLostOrange{233, 183, 54};
@@ -615,7 +637,7 @@ constexpr Rgb kIaqsGood{0x64, 0x8E, 0xFF};
 constexpr Rgb kIaqsModerate{255, 128, 0};
 constexpr Rgb kIaqsUnhealthy{255, 0, 0};
 
-// Colour of each level; 'H' marks the hazardous level, purple and red in turn.
+// Colour of each level; 'H' marks the top level, brown.
 constexpr char kCo2Colours[] = "GGYOORRPH";
 constexpr char kPm25Colours[] = "GGYYOORRPH";
 
@@ -629,6 +651,8 @@ Rgb colour_of(char c) {
     return kOrange;
   case 'R':
     return kRed;
+  case 'H':
+    return kBrown;
   default:
     return kPurple;
   }
@@ -699,7 +723,7 @@ void led_bar_frame(const LedInput &in, Rgb out[kLedCount]) {
       const char c = colours[step - 1];
       const int used = step < kMaxLevelLeds ? step : kMaxLevelLeds;
       for (int k = 0; k < used; ++k) {
-        out[kLedCount - 1 - k] = c == 'H' ? (k % 2 == 0 ? kPurple : kRed) : colour_of(c);
+        out[kLedCount - 1 - k] = colour_of(c);
       }
     }
   }
@@ -828,12 +852,7 @@ int utc_offset_s(int64_t utc, int local_hour, int local_min, int local_sec) {
 }
 
 void format_temp(char *out, size_t len, float temp) {
-  const float tenths = std::round(temp * 10.0f) / 10.0f;
-  if (tenths > -10.0f && tenths < 100.0f) {
-    snprintf(out, len, "%.1f", static_cast<double>(tenths));
-  } else {
-    snprintf(out, len, "%ld", std::lround(temp));
-  }
+  snprintf(out, len, "%.1f", static_cast<double>(temp));
 }
 
 } // namespace ui_model

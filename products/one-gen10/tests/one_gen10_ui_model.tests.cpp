@@ -175,7 +175,7 @@ TEST_CASE("Middle on Exit returns Home without changing settings") {
 
 TEST_CASE("Middle cycles the centre value and reports a change") {
   State s = in_settings(Item::Frontlight);
-  for (uint8_t expected : {1, 2, 3, 0}) {
+  for (uint8_t expected : {0, 1, 2, 3}) {
     const Result r = handle(s, Input::Middle);
     REQUIRE(r.settings_changed);
     REQUIRE(r.redraw == Redraw::Partial);
@@ -235,16 +235,18 @@ TEST_CASE("Levels follow the LED bar ranges, upper limits inclusive") {
   REQUIRE(pm25_step(226.0f) == 10);
 }
 
-TEST_CASE("Level names follow the LED colours") {
-  REQUIRE(std::strcmp(co2_band_name(co2_step(500)), "Good") == 0);
-  REQUIRE(std::strcmp(co2_band_name(co2_step(612)), "Acceptable") == 0);
-  REQUIRE(std::strcmp(co2_band_name(co2_step(1180)), "Moderate") == 0);
-  REQUIRE(std::strcmp(co2_band_name(co2_step(1600)), "Unhealthy") == 0);
-  REQUIRE(std::strcmp(co2_band_name(co2_step(2500)), "Very unhealthy") == 0);
-  REQUIRE(std::strcmp(co2_band_name(co2_step(3500)), "Hazardous") == 0);
-  REQUIRE(std::strcmp(pm25_band_name(pm25_step(3.0f)), "Excellent") == 0);
-  REQUIRE(std::strcmp(pm25_band_name(pm25_step(7.0f)), "Good") == 0);
-  REQUIRE(std::strcmp(pm25_band_name(pm25_step(41.0f)), "Moderate") == 0);
+TEST_CASE("Level names are the CO2 and US AQI categories") {
+  REQUIRE(std::strcmp(co2_band_name(co2_step(500)), "Excellent") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(800)), "Excellent") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(950)), "Acceptable") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(1180)), "Not ideal") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(1600)), "To be avoided") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(2500)), "Unhealthy") == 0);
+  REQUIRE(std::strcmp(co2_band_name(co2_step(3500)), "Very unhealthy") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(3.0f)), "Good") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(9.0f)), "Good") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(20.0f)), "Moderate") == 0);
+  REQUIRE(std::strcmp(pm25_band_name(pm25_step(41.0f)), "Unhealthy (sensitive)") == 0);
   REQUIRE(std::strcmp(pm25_band_name(pm25_step(80.0f)), "Unhealthy") == 0);
   REQUIRE(std::strcmp(pm25_band_name(pm25_step(150.0f)), "Very unhealthy") == 0);
   REQUIRE(std::strcmp(pm25_band_name(pm25_step(300.0f)), "Hazardous") == 0);
@@ -279,7 +281,7 @@ TEST_CASE("Alert fires when a metric enters Unhealthy or worse") {
 
 namespace {
 
-// One letter per LED, index 0 first: G Y O R P (purple) W B V (violet)
+// One letter per LED, index 0 first: G Y O R P (purple) N (brown) W B V (violet)
 // S (server-lost orange) A (GO IAQS Good blue), '.' for off.
 std::string led_string(const LedInput &in) {
   Rgb out[kLedCount];
@@ -296,8 +298,10 @@ std::string led_string(const LedInput &in) {
       str += 'O';
     } else if (c == Rgb{255, 0, 0}) {
       str += 'R';
-    } else if (c == Rgb{180, 0, 255}) {
+    } else if (c == Rgb{128, 0, 128}) {
       str += 'P';
+    } else if (c == Rgb{139, 69, 19}) {
+      str += 'N';
     } else if (c == Rgb{255, 255, 255}) {
       str += 'W';
     } else if (c == Rgb{0, 0, 255}) {
@@ -334,7 +338,7 @@ TEST_CASE("LED bar fills one LED per CO2 level from the last index") {
   REQUIRE(led_string(co2_input(1600)) == ".....RRRRRR");
   REQUIRE(led_string(co2_input(1900)) == "....RRRRRRR");
   REQUIRE(led_string(co2_input(2500)) == "...PPPPPPPP");
-  REQUIRE(led_string(co2_input(3500)) == "..PRPRPRPRP");
+  REQUIRE(led_string(co2_input(3500)) == "..NNNNNNNNN");
 }
 
 TEST_CASE("LED bar shows PM2.5 levels, nine LEDs at most") {
@@ -350,7 +354,7 @@ TEST_CASE("LED bar shows PM2.5 levels, nine LEDs at most") {
   in.pm25 = 150.0f;
   REQUIRE(led_string(in) == "..PPPPPPPPP");
   in.pm25 = 300.0f;
-  REQUIRE(led_string(in) == "..PRPRPRPRP");
+  REQUIRE(led_string(in) == "..NNNNNNNNN");
 }
 
 TEST_CASE("LED bar shows the GO IAQS score, 11 - score LEDs") {
@@ -460,11 +464,11 @@ TEST_CASE("LED bar items cycle mode and brightness") {
   REQUIRE(std::strcmp(item_value(Item::LedBar, s.settings), "Off") == 0);
 
   s = in_settings(Item::LedLevel);
-  REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "High") == 0);
-  handle(s, Input::Middle);
   REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Max") == 0);
   handle(s, Input::Middle);
   REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Low") == 0);
+  handle(s, Input::Middle);
+  REQUIRE(std::strcmp(item_value(Item::LedLevel, s.settings), "Med") == 0);
 }
 
 TEST_CASE("Alert item toggles On and Off, starting On") {
@@ -479,33 +483,25 @@ TEST_CASE("Alert item toggles On and Off, starting On") {
   REQUIRE(s.settings.alert);
 }
 
-TEST_CASE("Refresh item is named Display Refresh") {
-  REQUIRE(std::strcmp(item_name(Item::Refresh), "Update every") == 0);
+TEST_CASE("Refresh item is named Display refresh") {
+  REQUIRE(std::strcmp(item_name(Item::Refresh), "Display refresh") == 0);
 }
 
-TEST_CASE("Temperature keeps one decimal only while it fits the cell") {
+TEST_CASE("Temperature has one decimal") {
   char out[16];
   format_temp(out, sizeof(out), 23.84f);
   REQUIRE(std::strcmp(out, "23.8") == 0);
   format_temp(out, sizeof(out), -9.5f);
   REQUIRE(std::strcmp(out, "-9.5") == 0);
-  format_temp(out, sizeof(out), 99.9f);
-  REQUIRE(std::strcmp(out, "99.9") == 0);
-  format_temp(out, sizeof(out), 99.96f);
-  REQUIRE(std::strcmp(out, "100") == 0);
   format_temp(out, sizeof(out), 125.0f);
-  REQUIRE(std::strcmp(out, "125") == 0);
-  format_temp(out, sizeof(out), -10.0f);
-  REQUIRE(std::strcmp(out, "-10") == 0);
-  format_temp(out, sizeof(out), -40.0f);
-  REQUIRE(std::strcmp(out, "-40") == 0);
+  REQUIRE(std::strcmp(out, "125.0") == 0);
 }
 
-TEST_CASE("Plot span cycles 1 h, 24 h, 7 d and starts at 24 h") {
+TEST_CASE("Plot span cycles 1 h, 24 h, 7 d and starts at 1 h") {
   State s = in_settings(Item::PlotSpan);
-  REQUIRE(std::strcmp(item_name(Item::PlotSpan), "Graph range") == 0);
-  REQUIRE(std::strcmp(item_value(Item::PlotSpan, s.settings), "24 h") == 0);
-  for (const char *expected : {"7 d", "1 h", "24 h"}) {
+  REQUIRE(std::strcmp(item_name(Item::PlotSpan), "Plot span") == 0);
+  REQUIRE(std::strcmp(item_value(Item::PlotSpan, s.settings), "1 h") == 0);
+  for (const char *expected : {"24 h", "7 d", "1 h"}) {
     const Result r = handle(s, Input::Middle);
     REQUIRE(r.settings_changed);
     REQUIRE(r.redraw == Redraw::Partial);
@@ -543,12 +539,12 @@ TEST_CASE("Sensor status names every sensor that is missing or not reading") {
 }
 
 TEST_CASE("Faces follow the LED colour of each level") {
-  // CO2: green 1-2, yellow 3, orange 4-5, red 6-7, purple 8, purple-red 9.
+  // CO2: green 1-2, yellow 3, orange 4-5, red 6-7, purple 8, brown 9.
   const int co2_faces[] = {0, 0, 1, 2, 2, 3, 3, 4, 5};
   for (int step = 1; step <= 9; ++step) {
     REQUIRE(co2_face(step) == co2_faces[step - 1]);
   }
-  // PM2.5: green 1-2, yellow 3-4, orange 5-6, red 7-8, purple 9, purple-red 10.
+  // PM2.5: green 1-2, yellow 3-4, orange 5-6, red 7-8, purple 9, brown 10.
   const int pm_faces[] = {0, 0, 1, 1, 2, 2, 3, 3, 4, 5};
   for (int step = 1; step <= 10; ++step) {
     REQUIRE(pm25_face(step) == pm_faces[step - 1]);
@@ -864,10 +860,10 @@ TEST_CASE("CO2 ABC cycles 1, 8, 30, 90, 180 days and Off; 8 days by default") {
   REQUIRE(kAbcDays[kAbcCount - 1] == 0);
 }
 
-TEST_CASE("PM unit switches between ug/m3 and US AQI") {
+TEST_CASE("PM2.5 unit switches between ug/m3 and US AQI") {
   State s = in_settings(Item::PmUnit);
   REQUIRE(s.group == Group::Display);
-  REQUIRE(std::strcmp(item_name(Item::PmUnit), "PM unit") == 0);
+  REQUIRE(std::strcmp(item_name(Item::PmUnit), "PM2.5 unit") == 0);
   REQUIRE(std::strcmp(item_value(Item::PmUnit, s.settings), "Âµg/mÂ³") == 0);
   const Result r = handle(s, Input::Middle);
   REQUIRE(r.settings_changed);
@@ -915,4 +911,46 @@ TEST_CASE("Pad LEDs cycle the timeout") {
     REQUIRE(r.settings_changed);
     REQUIRE(std::strcmp(item_value(Item::PadLeds, s.settings), expected) == 0);
   }
+}
+
+TEST_CASE("Reset settings asks first, then restores the defaults but the connection") {
+  State s = in_settings(Item::ResetSettings);
+  REQUIRE(s.group == Group::Maintenance);
+  REQUIRE(std::strcmp(item_name(Item::ResetSettings), "Reset settings") == 0);
+  s.settings.dark = true;
+  s.settings.led_mode = kLedModeGoIaqs;
+  s.settings.offline = true;
+  s.settings.cloud = false;
+  s.view = View::Score;
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Confirm);
+  REQUIRE(std::strcmp(confirm_question(Item::ResetSettings, s.settings), "Reset settings?") == 0);
+  REQUIRE(std::strcmp(confirm_detail(Item::ResetSettings, s.settings),
+                      "Restores every setting to its default.") == 0);
+  handle(s, Input::Right);
+  const Result r = handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Settings);
+  REQUIRE(s.group == Group::Maintenance);
+  REQUIRE(r.settings_changed);
+  REQUIRE(r.redraw == Redraw::Full);
+  REQUIRE_FALSE(r.factory_reset);
+  REQUIRE_FALSE(s.settings.dark);
+  REQUIRE(s.settings.led_mode == kLedModeCo2);
+  REQUIRE(s.settings.offline);
+  REQUIRE_FALSE(s.settings.cloud);
+  REQUIRE(s.view == View::Summary); // Score is not shown without GO IAQS
+}
+
+TEST_CASE("Hold on the CO2 calibration page goes Home and cancels a waiting calibration") {
+  State s = in_settings(Item::Co2Calibration);
+  handle(s, Input::Middle);
+  handle(s, Input::Right);
+  handle(s, Input::Middle);
+  REQUIRE(s.screen == Screen::Status);
+  const Result r = handle(s, Input::Hold);
+  REQUIRE(s.screen == Screen::Home);
+  REQUIRE(r.leave_calibration);
+
+  State t = in_settings(Item::Frontlight);
+  REQUIRE_FALSE(handle(t, Input::Hold).leave_calibration);
 }

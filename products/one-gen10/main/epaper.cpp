@@ -33,7 +33,7 @@ constexpr int kTileCols = 32; // 256 px
 constexpr int kTileRows = 16; // 128 px
 constexpr int kCanvasRowBytes = kTileCols;
 constexpr size_t kCanvasBytes = static_cast<size_t>(kCanvasRowBytes) * kTileRows * 8;
-constexpr int kMaxNonFullRefreshes = 20; // fast or partial in a row before a full one
+constexpr int64_t kFullEveryUs = 3 * 60 * 1000000LL; // since the last full refresh
 constexpr uint32_t kBusyPollMs = 10;
 constexpr uint32_t kBusyTimeoutMs = 10000;
 constexpr uint32_t kResetPulseMs = 10;
@@ -49,7 +49,7 @@ u8g2_t s_u8g2;
 bool s_ok = false;
 uint8_t s_border = kBorderWhite; // for the frame being sent
 bool s_image_on_glass = false;
-int s_non_full = 0;
+int64_t s_last_full_us = 0;
 
 #define EPD_TRY(expr)                                                                              \
   do {                                                                                             \
@@ -318,7 +318,8 @@ bool show(Refresh mode, bool inverted) {
   if (!s_ok) {
     return false;
   }
-  if (mode != Refresh::Full && (!s_image_on_glass || s_non_full >= kMaxNonFullRefreshes)) {
+  if (mode != Refresh::Full &&
+      (!s_image_on_glass || esp_timer_get_time() - s_last_full_us >= kFullEveryUs)) {
     mode = Refresh::Full;
   }
   canvas_to_frame(inverted);
@@ -342,7 +343,9 @@ bool show(Refresh mode, bool inverted) {
     return false;
   }
   s_image_on_glass = true;
-  s_non_full = mode == Refresh::Full ? 0 : s_non_full + 1;
+  if (mode == Refresh::Full) {
+    s_last_full_us = start_us;
+  }
   ESP_LOGI(TAG, "%s refresh %ld ms", name(mode),
            static_cast<long>((esp_timer_get_time() - start_us) / 1000));
   return true;

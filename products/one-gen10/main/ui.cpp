@@ -65,7 +65,7 @@ const char *const kUgm3 = "\xc2\xb5g/m\xc2\xb3";
 
 // PM2.5 in the unit chosen in Settings: ug/m3 or US AQI.
 bool pm_aqi();
-const char *pm_unit() { return pm_aqi() ? "AQI" : kUgm3; }
+const char *pm_unit() { return pm_aqi() ? "US AQI" : kUgm3; }
 int pm_shown(float ugm3) {
   return pm_aqi() ? air_quality::pm25_to_us_aqi(ugm3) : static_cast<int>(ugm3 + 0.5f);
 }
@@ -81,6 +81,8 @@ ui_model::State s_state;
 
 bool pm_aqi() { return s_state.settings.us_aqi; }
 uint32_t s_shown_seq = 0;
+uint32_t s_alert_seq = 0; // readings last checked for an alert away from Home
+bool s_alert_cut = false; // a touch ended the alert; its input redraws at least Fast
 PortalState s_portal_shown = PortalState::Off;
 bool s_switching_shown = false;
 // Connection shown in the Home header.
@@ -142,20 +144,13 @@ void triangle_right(int x, int base) {
   u8g2_DrawTriangle(g(), x, base - 8, x + 5, base - 4, x, base);
 }
 
-// Chevrons 2 px thick, h px tall, standing on `base`, kChevronW px wide.
+// Chevron 2 px thick, h px tall, standing on `base`, kChevronW px wide.
 constexpr int kChevronW = 5;
 
 void chevron_right(int x, int base, int h) {
   for (int dx = 0; dx < 2; ++dx) {
     u8g2_DrawLine(g(), x + dx, base - h, x + dx + h / 2, base - h / 2);
     u8g2_DrawLine(g(), x + dx + h / 2, base - h / 2, x + dx, base);
-  }
-}
-
-void chevron_left(int x, int base, int h) {
-  for (int dx = 0; dx < 2; ++dx) {
-    u8g2_DrawLine(g(), x + dx + h / 2, base - h, x + dx, base - h / 2);
-    u8g2_DrawLine(g(), x + dx, base - h / 2, x + dx + h / 2, base);
   }
 }
 
@@ -328,8 +323,6 @@ void reading_strip(int y, const Readings &r, bool fahrenheit, int moved = -1) {
   if (moved >= 0) {
     labels[3] = moved_label;
     values[3] = moved_value;
-    const int mx = 3 * (cell_w + kGap);
-    set_figure_rect(moved, mx, y + kHeaderH, W - mx, H - y - kHeaderH);
   }
   if (s_state.settings.dark) {
     box(0, y, W, 2); // top edge of the strip; light theme has the header bars
@@ -449,7 +442,7 @@ void draw_summary(const Readings &r) {
       iaqs_column(col_x[i], kFiguresY, col_w[i], kFiguresH, score);
       continue;
     }
-    set_figure_rect(i, col_x[i], kFiguresY + kColumnHeaderH, col_w[i], kFiguresH - kColumnHeaderH);
+    set_figure_rect(i, col_x[i], kFiguresY, col_w[i], kFiguresH);
     if (i == 0) {
       figure_column(col_x[i], kFiguresY, col_w[i], kFiguresH, "CO2", "ppm", r.co2_present,
                     r.co2_ok, r.co2);
@@ -534,12 +527,9 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
   if (ok) {
     snprintf(v, sizeof(v), "%d", value);
   }
-  const uint8_t *const sizes[] = {u8g2_font_logisoso58_tn, u8g2_font_logisoso50_tn};
-  for (const uint8_t *font : sizes) {
-    u8g2_SetFont(g(), font);
-    if (text_w(v) <= area_w) {
-      break;
-    }
+  u8g2_SetFont(g(), u8g2_font_logisoso58_tn);
+  if (text_w(v) > area_w) {
+    u8g2_SetFont(g(), u8g2_font_logisoso38_tn);
   }
   text_centre(area_cx, kValueBase, v);
 
@@ -554,14 +544,15 @@ void draw_glance(const char *label, const char *unit, bool present, bool ok, int
       box(0, kFootY, W, H - kFootY);
       u8g2_SetDrawColor(g(), 0);
     }
-    char upper[16];
+    char upper[24];
     int i = 0;
     for (; band[i] != '\0' && i < static_cast<int>(sizeof(upper)) - 1; ++i) {
       upper[i] = (band[i] >= 'a' && band[i] <= 'z') ? static_cast<char>(band[i] - 32) : band[i];
     }
     upper[i] = '\0';
     u8g2_SetFont(g(), u8g2_font_helvB12_tf);
-    text_centre(area_cx, H - 6, upper);
+    // A name wider than the value area is centred on the panel instead.
+    text_centre(text_w(upper) > area_w ? W / 2 : area_cx, H - 6, upper);
   }
   u8g2_SetDrawColor(g(), 1);
 }
@@ -585,7 +576,7 @@ struct SpanAxis {
 constexpr SpanAxis kSpanAxes[kSpanCount] = {
     {5, {"-1 h", "-45 min", "-30 min", "-15 min", "now"}},
     {5, {"-24 h", "-18 h", "-12 h", "-6 h", "now"}},
-    {8, {"-7 d", nullptr, "-5 d", nullptr, "-3 d", nullptr, "-1 d", "now"}},
+    {5, {"-168 h", "-126 h", "-84 h", "-42 h", "now"}},
 };
 
 // Highest and lowest points of a plotted line (x < 0: none).
@@ -779,138 +770,6 @@ void draw_trend(const char *label, const char *short_label, const char *unit, co
   plot_line(t, kX1, x_step, kY1 - 2, axis_lo, y_scale, 2, scale, offset, aqi);
 }
 
-// Minimal layout of a trend: no frame, grid or axis figures. The name and the
-// span at the top left, the current value and unit at the top right, a 3 px
-// line with its highest point (and with show_min its lowest) marked and
-// labelled, a dashed line at `limit` (the GO IAQS Good limit; NAN for none)
-// when it falls inside the plotted range, a dotted line at the span's
-// average, and only the span start and "now" under the plot. The limit and
-// average figures sit in a gutter at the left, so the plot never runs under
-// them. A flat line gets no marks.
-void draw_trend_minimal(const char *label, const char *unit, const char *current, const Trend &t,
-                        float step, float limit, bool show_min, bool temperature = false,
-                        float scale = 1.0f, float offset = 0.0f, bool aqi = false) {
-  home_header();
-  constexpr int kNameBase = kHomeTop + 18;
-  constexpr const char *kSpanNames[kSpanCount] = {"last hour", "last 24 h", "last 7 days"};
-  const int span = s_state.settings.span_idx % kSpanCount;
-  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
-  text(M, kNameBase, label);
-  const int label_w = text_w(label);
-  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text(M + label_w + 5, kNameBase, kSpanNames[span]);
-  u8g2_SetFont(g(), u8g2_font_logisoso16_tr);
-  const int current_w = text_w(current);
-  text_right(W - M, kNameBase, current);
-  u8g2_SetFont(g(), u8g2_font_helvB08_tf);
-  text_right(W - M - current_w - 3, kNameBase, unit);
-
-  constexpr int kX1 = W - M - 3;
-  constexpr int kY0 = kNameBase + 14;
-  constexpr int kY1 = 106;
-  u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text(M + 2, H - 2, kSpanAxes[span].labels[0]);
-  text_right(kX1, H - 2, "now");
-
-  float lo = 0;
-  float hi = 0;
-  if (!t.range(lo, hi)) {
-    collecting_data(W / 2, (kY0 + kY1) / 2);
-    return;
-  }
-  lo = to_plot(lo, scale, offset, aqi);
-  hi = to_plot(hi, scale, offset, aqi);
-  float axis_lo = 0;
-  float axis_hi = 0;
-  trend_axis(lo, hi, step, axis_lo, axis_hi);
-  // The line keeps clear of the top and bottom of the plot area, so the
-  // highest point's figure always fits above it and the lowest's below it.
-  constexpr int kMaxRoom = 6;
-  const int line_top = kY0 + kMaxRoom;
-  const int line_bottom = show_min ? kY1 - 7 : kY1;
-  const float y_scale = static_cast<float>(line_bottom - line_top) / (axis_hi - axis_lo);
-  auto y_of = [&](float v) {
-    return line_bottom - static_cast<int>((v - axis_lo) * y_scale + 0.5f);
-  };
-
-  // Average and range of the points shown.
-  const int n = t.size();
-  float sum = 0, v_min = 0, v_max = 0;
-  int count = 0;
-  for (int i = 0; i < n; ++i) {
-    float v;
-    if (!t.at(i, v)) {
-      continue;
-    }
-    v = to_plot(v, scale, offset, aqi);
-    v_min = count == 0 || v < v_min ? v : v_min;
-    v_max = count == 0 || v > v_max ? v : v_max;
-    sum += v;
-    ++count;
-  }
-  const bool flat = count == 0 || v_max - v_min < step / 2;
-  const bool show_limit = !std::isnan(limit) && limit > axis_lo && limit < axis_hi;
-  const float avg = count > 0 ? sum / count : 0;
-  char lim_s[12] = "";
-  char avg_s[12] = "";
-  if (show_limit) {
-    format_plot_value(lim_s, sizeof(lim_s), limit, temperature);
-  }
-  if (count > 0) {
-    format_plot_value(avg_s, sizeof(avg_s), avg, temperature);
-  }
-
-  // Left gutter as wide as the widest figure in it.
-  const int gutter_w = text_w(lim_s) > text_w(avg_s) ? text_w(lim_s) : text_w(avg_s);
-  const int x0 = gutter_w > 0 ? M + gutter_w + 6 : M + 2;
-  const float x_step = static_cast<float>(kX1 - x0) / (Trend::kPoints - 1);
-
-  // Figures centred on their line; the average moves away from the limit when
-  // the two would touch.
-  constexpr int kHalfText = 4;
-  constexpr int kTextH = 10;
-  const int lim_y = show_limit ? y_of(limit) : 0;
-  if (show_limit) {
-    for (int x = x0; x <= kX1; x += 6) {
-      u8g2_DrawHLine(g(), x, lim_y, 3);
-    }
-    text(M, lim_y + kHalfText, lim_s);
-  }
-  if (count > 0) {
-    const int y = y_of(avg);
-    for (int x = x0; x <= kX1; x += 3) {
-      u8g2_DrawPixel(g(), x, y);
-    }
-    int base = y + kHalfText;
-    if (show_limit && (y > lim_y ? y - lim_y : lim_y - y) < kTextH) {
-      base = y < lim_y ? lim_y + kHalfText - kTextH : lim_y + kHalfText + kTextH;
-    }
-    text(M, base, avg_s);
-  }
-
-  const PlotExtremes e =
-      plot_line(t, kX1, x_step, line_bottom, axis_lo, y_scale, 3, scale, offset, aqi);
-  if (e.max_x < 0 || flat) {
-    return; // flat line: the current value says it all
-  }
-  // A disc with its figure: above for the highest point, below for the
-  // lowest, clear of the line on that side.
-  auto mark = [&](int x, int y, float v, bool above) {
-    u8g2_DrawDisc(g(), x, y, 3, U8G2_DRAW_ALL);
-    char s[12];
-    format_plot_value(s, sizeof(s), v, temperature);
-    const int w = text_w(s);
-    int lx = x - w / 2;
-    lx = lx < x0 ? x0 : (lx + w > kX1 ? kX1 - w : lx);
-    const int base = above ? y - 6 : y + 13;
-    text(lx, base, s);
-  };
-  mark(e.max_x, e.max_y, e.max_v, true);
-  if (show_min) {
-    mark(e.min_x, e.min_y, e.min_v, false);
-  }
-}
-
 void format_uptime(char *out, size_t len) {
   // 32-bit minutes: the printf in ROM has no 64-bit formats.
   const long min = static_cast<long>(esp_timer_get_time() / 60000000);
@@ -996,7 +855,7 @@ void draw_summary_minimal(const Readings &r) {
       iaqs_figure(f.cx, kFigureBase, score);
       continue;
     }
-    set_figure_rect(i, col_x, kNameBase + 2, col_w, kRuleY - kNameBase - 3);
+    set_figure_rect(i, col_x, kHomeTop, col_w, kRuleY - kHomeTop);
     // Name and unit at the left of the column.
     u8g2_SetFont(g(), u8g2_font_helvB10_tr);
     const int name_w = text_w(f.name);
@@ -1092,9 +951,6 @@ void draw_summary_minimal(const Readings &r) {
     cx += text_w(items[i].value) + 1;
     u8g2_SetFont(g(), u8g2_font_helvB08_tf);
     text(cx, kRowBase, items[i].unit);
-    if (i == 3) {
-      set_figure_rect(slot, x - 2, kRuleY + 2, widths[i] + 4, H - kRuleY - 2);
-    }
     x += widths[i] + gap;
   }
   if (slot >= 0) {
@@ -1337,7 +1193,7 @@ void draw_score_minimal(const Readings &r) {
     const bool pm_dom = subs[0] >= 0 && (subs[1] < 0 || subs[0] <= subs[1]);
     const bool co2_dom = subs[1] >= 0 && (subs[0] < 0 || subs[1] <= subs[0]);
     snprintf(dom, sizeof(dom), "Main cause: %s%s%s", pm_dom ? "PM2.5" : "",
-             pm_dom && co2_dom ? " and " : "", co2_dom ? "CO2" : "");
+             pm_dom && co2_dom ? ", " : "", co2_dom ? "CO2" : "");
   }
   u8g2_SetFont(g(), u8g2_font_helvB08_tf);
   text(M, 118, dom);
@@ -1383,11 +1239,7 @@ void draw_home(const Readings &r) {
     if (r.co2_ok) {
       snprintf(cur, sizeof(cur), "%d", r.co2);
     }
-    if (s_state.settings.minimal) {
-      draw_trend_minimal("CO2", "ppm", cur, s_trends[kCo2][span], 100, 800, false);
-    } else {
-      draw_trend("CO2", "CO2", "ppm", cur, s_trends[kCo2][span], 100);
-    }
+    draw_trend("CO2", "CO2", "ppm", cur, s_trends[kCo2][span], 100);
     break;
   }
   case ui_model::View::Pm25Trend: {
@@ -1395,16 +1247,10 @@ void draw_home(const Readings &r) {
     if (r.pm_ok) {
       snprintf(cur, sizeof(cur), "%d", pm_shown(r.pm25));
     }
-    // GO IAQS Good limit: 10 ug/m3.
     const bool aqi = pm_aqi();
     const float step = aqi ? 10.0f : 5.0f;
-    if (s_state.settings.minimal) {
-      draw_trend_minimal("PM2.5", pm_unit(), cur, s_trends[kPm25][span], step,
-                         to_plot(10.0f, 1.0f, 0.0f, aqi), false, false, 1.0f, 0.0f, aqi);
-    } else {
-      draw_trend("PM2.5", "PM2.5", pm_unit(), cur, s_trends[kPm25][span], step, false, 1.0f, 0.0f,
-                 aqi);
-    }
+    draw_trend("PM2.5", "PM2.5", pm_unit(), cur, s_trends[kPm25][span], step, false, 1.0f, 0.0f,
+               aqi);
     break;
   }
   case ui_model::View::TempTrend: {
@@ -1413,13 +1259,8 @@ void draw_home(const Readings &r) {
     if (r.th_ok) {
       ui_model::format_temp(cur, sizeof(cur), f ? r.temp_c * 9.0f / 5.0f + 32.0f : r.temp_c);
     }
-    if (s_state.settings.minimal) {
-      draw_trend_minimal("Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
-                         f ? 2.0f : 1.0f, NAN, true, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
-    } else {
-      draw_trend("Temperature", "Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
-                 f ? 2.0f : 1.0f, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
-    }
+    draw_trend("Temperature", "Temp", f ? kDegF : kDegC, cur, s_trends[kTempC][span],
+               f ? 2.0f : 1.0f, true, f ? 1.8f : 1.0f, f ? 32.0f : 0.0f);
     break;
   }
   case ui_model::View::RhTrend: {
@@ -1427,11 +1268,7 @@ void draw_home(const Readings &r) {
     if (r.th_ok) {
       snprintf(cur, sizeof(cur), "%d", static_cast<int>(r.rh + 0.5f));
     }
-    if (s_state.settings.minimal) {
-      draw_trend_minimal("Humidity", "%", cur, s_trends[kRh][span], 5, NAN, true);
-    } else {
-      draw_trend("Humidity", "RH", "%", cur, s_trends[kRh][span], 5);
-    }
+    draw_trend("Humidity", "RH", "%", cur, s_trends[kRh][span], 5);
     break;
   }
   case ui_model::View::System:
@@ -1471,27 +1308,9 @@ void slot_name(int cx, int base, int max_w, const char *name) {
   text_centre(cx, base + kLineH / 2, space + 1);
 }
 
-// Sets the largest font, from `first` down, in which `value` fits `max_w`.
-// The _tr font has no degree sign, so a value with one skips it.
-void fit_value_font(const char *value, int max_w, int first) {
-  static const uint8_t *const kFonts[] = {u8g2_font_helvB12_tf, u8g2_font_helvB10_tr,
-                                          u8g2_font_helvB08_tf};
-  constexpr int kCount = sizeof(kFonts) / sizeof(kFonts[0]);
-  bool ascii = true;
-  for (const char *p = value; *p != '\0'; ++p) {
-    ascii = ascii && static_cast<unsigned char>(*p) < 0x80;
-  }
-  for (int i = first; i < kCount; ++i) {
-    if (!ascii && kFonts[i] == u8g2_font_helvB10_tr) {
-      continue;
-    }
-    u8g2_SetFont(g(), kFonts[i]);
-    if (text_w(value) <= max_w || i == kCount - 1) {
-      return;
-    }
-  }
-}
-
+// One carousel slot: the centre one filled with paper text, the side ones
+// outlined. A slot shows its name and value, or the name alone (Back, items
+// without a value, and side slots of the Simple layout).
 void draw_slot(int x, int w, int item_index, bool centre) {
   constexpr int kTop = 30;
   constexpr int kSlotH = 68;
@@ -1503,35 +1322,20 @@ void draw_slot(int x, int w, int item_index, bool centre) {
     frame2(x, kTop, w, kSlotH);
   }
   const int cx = x + w / 2;
-  if (item == ui_model::Item::Back) {
-    // Back: a left chevron before the page it returns to, centred.
-    u8g2_SetFont(g(), centre ? u8g2_font_helvB10_tr : u8g2_font_helvR08_tr);
-    const char *name = ui_model::item_name(item);
-    const int base = kTop + kSlotH / 2 + 4;
-    const int left = cx - (kChevronW + 4 + text_w(name)) / 2;
-    chevron_left(left, base, 8);
-    text(left + kChevronW + 4, base, name);
-    u8g2_SetDrawColor(g(), 1);
-    return;
-  }
-  if (!centre && s_state.settings.minimal) {
-    // Minimal layout: a side slot names its item only, centred.
-    u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-    slot_name(cx, kTop + kSlotH / 2 + 4, w - 10, ui_model::item_name(item));
-    return;
-  }
+  const int max_w = w - 10;
   const char *value = ui_model::item_value(item, s_state.settings);
-  if (value[0] == '\0') {
-    // No value: the name alone, centred in the slot.
+  if (value[0] == '\0' || (!centre && s_state.settings.minimal)) {
     u8g2_SetFont(g(), centre ? u8g2_font_helvB10_tr : u8g2_font_helvR08_tr);
-    slot_name(cx, kTop + kSlotH / 2 + 4, w - 10, ui_model::item_name(item));
-    u8g2_SetDrawColor(g(), 1);
-    return;
+    slot_name(cx, kTop + kSlotH / 2 + 4, max_w, ui_model::item_name(item));
+  } else {
+    u8g2_SetFont(g(), centre ? u8g2_font_helvB08_tf : u8g2_font_helvR08_tr);
+    slot_name(cx, kTop + 19, max_w, ui_model::item_name(item));
+    u8g2_SetFont(g(), u8g2_font_helvB12_tf);
+    if (text_w(value) > max_w) {
+      u8g2_SetFont(g(), u8g2_font_helvB08_tf);
+    }
+    text_centre(cx, kTop + (centre ? 52 : 48), value);
   }
-  u8g2_SetFont(g(), centre ? u8g2_font_helvB08_tf : u8g2_font_helvR08_tr);
-  slot_name(cx, kTop + 19, w - 10, ui_model::item_name(item));
-  fit_value_font(value, w - 10, centre ? 0 : 1);
-  text_centre(cx, kTop + (centre ? 52 : 48), value);
   u8g2_SetDrawColor(g(), 1);
 }
 
@@ -1651,24 +1455,23 @@ void calibration_text(const StatusShown &s, char *buf, size_t n, const char *&li
   case CalState::Waiting:
     snprintf(buf, n, "Starts in %d s", s.cal_left);
     line = buf;
-    detail = "Put it outdoors and step away.";
+    detail = "Keep the monitor outdoors.";
     break;
   case CalState::Running:
-    line = "Calibrating...";
-    snprintf(buf, n, "Keep it in outdoor air. %d s left.", s.cal_left);
-    detail = buf;
+    line = "Calibrating";
+    detail = "Takes up to a minute.";
     break;
   case CalState::Done:
-    line = "Calibration done";
-    detail = "The CO2 baseline is now 400 ppm.";
+    line = "Calibrated";
+    detail = "The CO2 baseline is 400 ppm.";
     break;
   case CalState::Failed:
-    line = "Calibration failed";
-    detail = "The sensor did not confirm. Try again.";
+    line = "Failed";
+    detail = "The sensor did not confirm it.";
     break;
   case CalState::NoSensor:
-    line = "No CO2 sensor";
-    detail = "Nothing to calibrate.";
+    line = "Not available";
+    detail = "No CO2 sensor can calibrate.";
     break;
   default:
     line = "Starting...";
@@ -1738,10 +1541,11 @@ void draw_status() {
   } else {
     update_text(s_status_shown, pct, sizeof(pct), line, detail);
   }
+  const bool calibration = item == ui_model::Item::Co2Calibration;
   u8g2_SetFont(g(), u8g2_font_helvB14_tr);
-  text_centre(W / 2, 50, line);
+  text_centre(W / 2, calibration ? 56 : 50, line);
   u8g2_SetFont(g(), u8g2_font_helvR08_tr);
-  text_centre(W / 2, 68, detail);
+  text_centre(W / 2, calibration ? 76 : 68, detail);
   if (item == ui_model::Item::FirmwareUpdate &&
       s_status_shown.update == UpdateStage::Downloading) {
     constexpr int kBarW = 160;
@@ -2025,8 +1829,9 @@ int alert_rose(const Readings &r) {
   return ui_model::alert_update(s_alert, co2, pm25);
 }
 
-// Inverts the figures of the metrics in mask on the canvas; the whole Home
-// area below the header when the view shows none of them.
+// Inverts the figure column of each metric in mask on the canvas; the whole
+// Home area below the header when no column shows one of them (a metric moved
+// to the reading strip has none).
 void invert_alert_area(int mask) {
   u8g2_SetDrawColor(g(), 2); // XOR
   bool any = false;
@@ -2048,8 +1853,9 @@ void invert_alert_area(int mask) {
 // refreshes, for kAlertFlashUs. A metric that rises meanwhile joins the
 // blinking with its new value, and the kAlertFlashUs start again. With
 // `finish`, ends on the normal frame with a full refresh, which clears the
-// afterimages the blinking leaves.
-void flash_alert(int mask, bool finish) {
+// afterimages the blinking leaves. A touch ends it at once, leaving the touch
+// queued for the view; returns true then.
+bool flash_alert(int mask, bool finish) {
   ESP_LOGI(TAG, "air quality alert: blinking%s%s", (mask & ui_model::kAlertCo2) ? " CO2" : "",
            (mask & ui_model::kAlertPm25) ? " PM2.5" : "");
   const bool dark = s_state.settings.dark;
@@ -2081,17 +1887,24 @@ void flash_alert(int mask, bool finish) {
       break;
     }
     const int64_t left_us = kAlertBlinkUs - (esp_timer_get_time() - phase_start);
-    if (left_us > 0) {
-      vTaskDelay(pdMS_TO_TICKS(static_cast<uint32_t>(left_us / 1000)));
+    const TickType_t wait = left_us > 0 ? pdMS_TO_TICKS(static_cast<uint32_t>(left_us / 1000)) : 0;
+    Pad pad;
+    if (s_pads != nullptr && xQueuePeek(s_pads, &pad, wait) == pdTRUE) {
+      ESP_LOGI(TAG, "air quality alert: ended by a touch");
+      return true;
+    }
+    if (s_pads == nullptr && wait > 0) {
+      vTaskDelay(wait);
     }
   }
   if (!finish) {
-    return;
+    return false;
   }
   if (inverted) {
     invert_alert_area(mask);
   }
   epaper::show(epaper::Refresh::Full, dark);
+  return false;
 }
 
 // Draws the current screen. On Home, an alert (Settings > Display > Unhealthy alert On) switches
@@ -2142,8 +1955,11 @@ void render(Redraw redraw) {
     draw_settings();
   }
   epaper::show(mode, s_state.settings.dark);
-  if (flash != 0) {
-    flash_alert(flash, !view_back);
+  const bool touched = flash != 0 && flash_alert(flash, !view_back);
+  if (touched) {
+    s_state.view = view;
+    s_alert_cut = true;
+    return;
   }
   if (view_back) {
     s_state.view = view;
@@ -2465,8 +2281,20 @@ void ui_task(void *) {
     const uint32_t wait_ms =
         s_state.screen == ui_model::Screen::Status ? kStatusWaitMs : kIdleWaitMs;
     Pad pad;
+    if (s_state.screen != ui_model::Screen::Home) {
+      // Away from Home a rise is recorded, so it does not alert on return.
+      const Readings r = readings_get();
+      if (r.seq != s_alert_seq) {
+        s_alert_seq = r.seq;
+        alert_rose(r);
+      }
+    }
     if (s_pads != nullptr && xQueueReceive(s_pads, &pad, pdMS_TO_TICKS(wait_ms)) == pdTRUE) {
-      const Redraw redraw = apply_presses(pad);
+      Redraw redraw = apply_presses(pad);
+      if (s_alert_cut) {
+        s_alert_cut = false;
+        redraw = stronger(redraw, Redraw::Fast);
+      }
       if (redraw != Redraw::None) {
         render(redraw);
       }

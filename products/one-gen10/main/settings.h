@@ -12,16 +12,16 @@
 
 // User settings changed on the Settings screen, kept in NVS namespace "ui".
 struct Settings {
-  uint8_t frontlight = 0;  // 0 Off .. 3 High
+  uint8_t frontlight = 3;  // 0 Off .. 3 High
   bool fahrenheit = false; // temperature unit
-  uint8_t refresh_idx = 2; // index into kRefreshSeconds
+  uint8_t refresh_idx = 0; // index into kRefreshSeconds
   bool dark = false;       // white ink on black
-  uint8_t span_idx = 1;    // plot span, index into kSpanSeconds
+  uint8_t span_idx = 0;    // plot span, index into kSpanSeconds
   bool minimal = false;    // Minimal layout: less text, other summary design
   bool offline = false;    // offline mode: WiFi and the cloud stay off
   bool cloud = true;       // upload to and config from the AirGradient server
   uint8_t led_mode = 1;    // LED bar: index into kLedModeCount (Off, CO2, PM2.5, GO IAQS)
-  uint8_t led_level = 2;   // LED bar brightness: index into kLedBrightness
+  uint8_t led_level = 3;   // LED bar brightness: index into kLedBrightness
   bool alert = true;       // air quality alert on Home
   uint8_t pad_led_idx = 0; // pad LED timeout: index into kPadLedSeconds
   uint8_t abc_idx = 1;     // S8 ABC period: index into kAbcDays

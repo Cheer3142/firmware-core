@@ -30,8 +30,9 @@ bool init();
 u8g2_t *canvas();
 
 // Sends the canvas to the panel. inverted swaps ink and paper. A partial or
-// fast refresh is promoted to a full one before any image is on the glass and
-// after kMaxNonFullRefreshes of them in a row, to clear ghosting.
+// fast refresh is promoted to a full one before any image is on the glass,
+// after a failed refresh, and 3 minutes after the last full one, to clear
+// afterimages.
 bool show(Refresh mode, bool inverted);
 
 } // namespace epaper

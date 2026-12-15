@@ -48,6 +48,7 @@ enum class Item : uint8_t {
   FactoryReset,   // erases WiFi and settings, then restarts
   Co2Abc,         // S8 automatic baseline calibration period
   PmUnit,         // PM2.5 in ug/m3 or US AQI
+  ResetSettings,  // every setting except the connection ones back to its default
   Count
 };
 inline constexpr int kItemCount = static_cast<int>(Item::Count);
@@ -62,7 +63,8 @@ inline constexpr Item kDisplayItems[] = {
 inline constexpr Item kNetworkItems[] = {Item::Back, Item::WifiSetup, Item::Wifi, Item::Cloud};
 inline constexpr Item kMaintenanceItems[] = {Item::Back,      Item::FirmwareUpdate,
                                              Item::Co2Calibration, Item::Co2Abc,
-                                             Item::TouchTest, Item::FactoryReset};
+                                             Item::TouchTest, Item::ResetSettings,
+                                             Item::FactoryReset};
 inline constexpr int kMainCount = sizeof(kMainItems) / sizeof(kMainItems[0]);
 inline constexpr int kDisplayCount = sizeof(kDisplayItems) / sizeof(kDisplayItems[0]);
 inline constexpr int kNetworkCount = sizeof(kNetworkItems) / sizeof(kNetworkItems[0]);
@@ -128,7 +130,9 @@ struct Result {
 // page: left picks No (the default), right picks Yes, middle applies the
 // choice and returns to Settings. CO2 calibration and Firmware update ask the
 // same way, then open a Status page that follows the action; middle there
-// returns to Settings while the action goes on. Factory reset asks, then
+// returns to Settings while the action goes on; leaving the CO2 calibration
+// page, also with Hold, cancels a calibration still counting down. Reset
+// settings asks, then restores the defaults. Factory reset asks, then
 // resets. Touch test opens a page that counts each pad's touches; Hold leaves
 // it for Settings. Pages opened from a group return to it. Hold
 // on any other page goes back to the Home view (closing WiFi setup, dropping
@@ -173,7 +177,7 @@ const char *co2_band_name(int step);
 const char *pm25_band_name(int step);
 
 // Face (0 Good .. 5 Hazardous) for a level, by its LED colour: green, yellow,
-// orange, red, purple, purple-red. -1 for no level (step 0).
+// orange, red, purple, brown. -1 for no level (step 0).
 int co2_face(int step);
 int pm25_face(int step);
 
@@ -288,8 +292,7 @@ struct LedSequence {
 // Status for the LED bar at now_ms, given the network state.
 LedStatus led_sequence_status(LedSequence &seq, LedNet net, uint32_t now_ms);
 
-// Temperature for the reading strip: one decimal between -10 and 100,
-// otherwise a whole number, so the text fits the cell.
+// Temperature with one decimal.
 void format_temp(char *out, size_t len, float temp);
 
 // System page sensor line: "All OK", or "Check " and every sensor that is
