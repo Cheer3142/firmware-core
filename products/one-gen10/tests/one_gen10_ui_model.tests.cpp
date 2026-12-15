@@ -254,10 +254,11 @@ TEST_CASE("Level names are the CO2 and US AQI categories") {
 }
 
 TEST_CASE("Alert grade starts at Unhealthy") {
-  REQUIRE(alert_grade(co2_face(co2_step(1500))) == 0);
-  REQUIRE(alert_grade(co2_face(co2_step(1501))) == 1);
-  REQUIRE(alert_grade(co2_face(co2_step(2500))) == 2);
-  REQUIRE(alert_grade(co2_face(co2_step(3500))) == 3);
+  REQUIRE(co2_alert_grade(co2_step(1501)) == 0); // To be avoided
+  REQUIRE(co2_alert_grade(co2_step(2000)) == 0);
+  REQUIRE(co2_alert_grade(co2_step(2001)) == 1); // Unhealthy
+  REQUIRE(co2_alert_grade(co2_step(3500)) == 2); // Very unhealthy
+  REQUIRE(co2_alert_grade(0) == -1);
   REQUIRE(alert_grade(pm25_face(pm25_step(55.4f))) == 0);
   REQUIRE(alert_grade(pm25_face(pm25_step(56.0f))) == 1);
   REQUIRE(alert_grade(pm25_face(pm25_step(300.0f))) == 3);
@@ -871,16 +872,22 @@ TEST_CASE("PM2.5 unit switches between ug/m3 and US AQI") {
   REQUIRE(std::strcmp(item_value(Item::PmUnit, s.settings), "US AQI") == 0);
 }
 
-TEST_CASE("Factory reset asks first, then resets") {
-  State s = in_settings(Item::FactoryReset);
+TEST_CASE("Reset settings asks first, then erases WiFi and settings") {
+  State s = in_settings(Item::ResetSettings);
   REQUIRE(s.group == Group::Maintenance);
+  REQUIRE(std::strcmp(item_name(Item::ResetSettings), "Reset settings") == 0);
+  REQUIRE(std::strlen(item_value(Item::ResetSettings, s.settings)) == 0); // name only, as Exit
+  REQUIRE(std::strlen(item_value(Item::Exit, s.settings)) == 0);
   handle(s, Input::Middle);
   REQUIRE(s.screen == Screen::Confirm);
-  REQUIRE(std::strcmp(confirm_question(Item::FactoryReset, s.settings), "Factory reset?") == 0);
-  REQUIRE(std::strlen(item_value(Item::FactoryReset, s.settings)) == 0); // name only, as Exit
-  REQUIRE(std::strlen(item_value(Item::Exit, s.settings)) == 0);
+  REQUIRE(std::strcmp(confirm_question(Item::ResetSettings, s.settings), "Reset settings?") == 0);
+  REQUIRE(std::strcmp(confirm_detail(Item::ResetSettings, s.settings),
+                      "Erases WiFi and settings, then restarts.") == 0);
+  Result r = handle(s, Input::Middle); // No is chosen first
+  REQUIRE_FALSE(r.factory_reset);
+  handle(s, Input::Middle);
   handle(s, Input::Right);
-  const Result r = handle(s, Input::Middle);
+  r = handle(s, Input::Middle);
   REQUIRE(r.factory_reset);
 }
 
@@ -911,34 +918,6 @@ TEST_CASE("Pad LEDs cycle the timeout") {
     REQUIRE(r.settings_changed);
     REQUIRE(std::strcmp(item_value(Item::PadLeds, s.settings), expected) == 0);
   }
-}
-
-TEST_CASE("Reset settings asks first, then restores the defaults but the connection") {
-  State s = in_settings(Item::ResetSettings);
-  REQUIRE(s.group == Group::Maintenance);
-  REQUIRE(std::strcmp(item_name(Item::ResetSettings), "Reset settings") == 0);
-  s.settings.dark = true;
-  s.settings.led_mode = kLedModeGoIaqs;
-  s.settings.offline = true;
-  s.settings.cloud = false;
-  s.view = View::Score;
-  handle(s, Input::Middle);
-  REQUIRE(s.screen == Screen::Confirm);
-  REQUIRE(std::strcmp(confirm_question(Item::ResetSettings, s.settings), "Reset settings?") == 0);
-  REQUIRE(std::strcmp(confirm_detail(Item::ResetSettings, s.settings),
-                      "Restores every setting to its default.") == 0);
-  handle(s, Input::Right);
-  const Result r = handle(s, Input::Middle);
-  REQUIRE(s.screen == Screen::Settings);
-  REQUIRE(s.group == Group::Maintenance);
-  REQUIRE(r.settings_changed);
-  REQUIRE(r.redraw == Redraw::Full);
-  REQUIRE_FALSE(r.factory_reset);
-  REQUIRE_FALSE(s.settings.dark);
-  REQUIRE(s.settings.led_mode == kLedModeCo2);
-  REQUIRE(s.settings.offline);
-  REQUIRE_FALSE(s.settings.cloud);
-  REQUIRE(s.view == View::Summary); // Score is not shown without GO IAQS
 }
 
 TEST_CASE("Hold on the CO2 calibration page goes Home and cancels a waiting calibration") {

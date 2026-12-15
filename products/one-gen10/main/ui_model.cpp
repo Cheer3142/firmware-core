@@ -235,21 +235,9 @@ Result handle(State &state, Input input) {
       r.start_calibration = state.confirm_item == Item::Co2Calibration;
       r.start_update = state.confirm_item == Item::FirmwareUpdate;
       break;
-    case Item::FactoryReset:
+    case Item::ResetSettings:
       r.factory_reset = true;
       break;
-    case Item::ResetSettings: {
-      Settings defaults;
-      defaults.offline = state.settings.offline;
-      defaults.cloud = state.settings.cloud;
-      state.settings = defaults;
-      r.settings_changed = true;
-      r.redraw = Redraw::Full;
-      if (!view_shown(state.view, state.settings)) {
-        state.view = View::Summary;
-      }
-      break;
-    }
     default: {
       const Redraw redraw = change(state.confirm_item, state.settings);
       r.settings_changed = redraw != Redraw::None;
@@ -332,7 +320,7 @@ Result handle(State &state, Input input) {
 bool needs_confirm(Item item) {
   return item == Item::Wifi || item == Item::Cloud || item == Item::Layout ||
          item == Item::Co2Calibration || item == Item::FirmwareUpdate ||
-         item == Item::ResetSettings || item == Item::FactoryReset;
+         item == Item::ResetSettings;
 }
 
 const char *confirm_question(Item item, const Settings &s) {
@@ -349,8 +337,6 @@ const char *confirm_question(Item item, const Settings &s) {
     return "Check for update?";
   case Item::ResetSettings:
     return "Reset settings?";
-  case Item::FactoryReset:
-    return "Factory reset?";
   default:
     return "";
   }
@@ -370,8 +356,6 @@ const char *confirm_detail(Item item, const Settings &s) {
   case Item::FirmwareUpdate:
     return s.offline ? "Needs WiFi: the monitor is offline." : "Restarts if a new one is found.";
   case Item::ResetSettings:
-    return "Restores every setting to its default.";
-  case Item::FactoryReset:
     return "Erases WiFi and settings, then restarts.";
   default:
     return "";
@@ -424,8 +408,6 @@ const char *item_name(Item item) {
     return "Firmware update";
   case Item::ResetSettings:
     return "Reset settings";
-  case Item::FactoryReset:
-    return "Factory reset";
   case Item::Co2Abc:
     return "CO2 ABC";
   case Item::PmUnit:
@@ -477,8 +459,6 @@ const char *item_value(Item item, const Settings &s) {
     return "Open";
   case Item::FirmwareUpdate:
     return "Check";
-  case Item::FactoryReset:
-    return "";
   default:
     return "";
   }
@@ -596,6 +576,14 @@ int alert_grade(int face) {
     return -1;
   }
   return face >= kUnhealthyFace ? face - kUnhealthyFace + 1 : 0;
+}
+
+int co2_alert_grade(int step) {
+  constexpr int kUnhealthyStep = 8; // 2001-3000 ppm
+  if (step < 1) {
+    return -1;
+  }
+  return step >= kUnhealthyStep ? step - kUnhealthyStep + 1 : 0;
 }
 
 namespace {

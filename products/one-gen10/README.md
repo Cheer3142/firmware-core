@@ -170,8 +170,8 @@ Pins are in [`main/board_config.h`](main/board_config.h).
 - **Settings:** three slots; left and right scroll and wrap around, middle
   changes the centre item or leaves on Exit. The pad legend names left and
   right only; the middle pad is a dot. A name too wide for its slot
-  breaks onto two lines; Exit, Factory reset, Display, Network and
-  Maintenance show their name only. Items:
+  breaks onto two lines, spaced for the font; Exit, Reset settings, Display,
+  Network and Maintenance show their name only. Items:
   Exit, Display, Network and Maintenance. A value too wide for its slot uses
   a smaller font. Display, Network and Maintenance each open their own
   carousel, starting with Back (named "Settings"). The title of
@@ -188,11 +188,9 @@ Pins are in [`main/board_config.h`](main/board_config.h).
   turns WiFi and cloud off and restarts), Cloud (On / Off). Maintenance:
   Firmware update (checks now, cloud on or off), CO2 calibration (baseline to
   400 ppm), CO2 ABC, Touch test (counts each pad's touches; hold middle to
-  leave), Reset settings (every setting back to its default except
-  Connection and Cloud) and Factory reset (erases WiFi and settings, then
-  restarts).
+  leave) and Reset settings (erases WiFi and settings, then restarts).
   Pages opened from a group return to it. Connection, Cloud, Layout, CO2
-  calibration, Firmware update, Reset settings and Factory reset ask first on
+  calibration, Firmware update and Reset settings ask first on
   a Confirm page (No / Yes, No chosen; left No, right Yes, middle applies).
   CO2 calibration and Firmware update then show a Status page (CO2: "Starts
   in N s" counting down 60 s, then Calibrating, Calibrated, Failed or Not

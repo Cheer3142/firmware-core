@@ -7,6 +7,7 @@
 
 #include "ui.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -1288,9 +1289,9 @@ void draw_home(const Readings &r) {
 
 // Item name centred on cx with its baseline at base, in the current font. A
 // name wider than max_w breaks at its last space into two lines, centred on
-// base.
+// base, at least kNameLineH apart and further for a taller font.
 void slot_name(int cx, int base, int max_w, const char *name) {
-  constexpr int kLineH = 10;
+  constexpr int kNameLineH = 10;
   const char *space = std::strrchr(name, ' ');
   if (text_w(name) <= max_w || space == nullptr) {
     text_centre(cx, base, name);
@@ -1304,8 +1305,9 @@ void slot_name(int cx, int base, int max_w, const char *name) {
   }
   std::memcpy(first, name, n);
   first[n] = '\0';
-  text_centre(cx, base - kLineH / 2, first);
-  text_centre(cx, base + kLineH / 2, space + 1);
+  const int line_h = std::max(kNameLineH, u8g2_GetAscent(g()) + 2);
+  text_centre(cx, base - line_h / 2, first);
+  text_centre(cx, base + line_h / 2, space + 1);
 }
 
 // One carousel slot: the centre one filled with paper text, the side ones
@@ -1822,8 +1824,7 @@ void draw_wifi_setup() {
 // kAlertCo2 / kAlertPm25 bits for CO2 or PM2.5 in r that rose to Unhealthy or
 // a worse level since the last call; 0 when none did.
 int alert_rose(const Readings &r) {
-  const int co2 = r.co2_ok ? ui_model::alert_grade(ui_model::co2_face(ui_model::co2_step(r.co2)))
-                           : -1;
+  const int co2 = r.co2_ok ? ui_model::co2_alert_grade(ui_model::co2_step(r.co2)) : -1;
   const int pm25 =
       r.pm_ok ? ui_model::alert_grade(ui_model::pm25_face(ui_model::pm25_step(r.pm25))) : -1;
   return ui_model::alert_update(s_alert, co2, pm25);

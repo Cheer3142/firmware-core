@@ -45,10 +45,9 @@ enum class Item : uint8_t {
   TouchTest,      // counts the touches of each pad
   Co2Calibration, // baseline calibration to 400 ppm
   FirmwareUpdate, // update check now
-  FactoryReset,   // erases WiFi and settings, then restarts
   Co2Abc,         // S8 automatic baseline calibration period
   PmUnit,         // PM2.5 in ug/m3 or US AQI
-  ResetSettings,  // every setting except the connection ones back to its default
+  ResetSettings,  // erases WiFi and settings, then restarts
   Count
 };
 inline constexpr int kItemCount = static_cast<int>(Item::Count);
@@ -61,10 +60,9 @@ inline constexpr Item kDisplayItems[] = {
     Item::LedLevel, Item::PadLeds, Item::Alert,   Item::TempUnit,   Item::PmUnit,
     Item::Refresh, Item::PlotSpan};
 inline constexpr Item kNetworkItems[] = {Item::Back, Item::WifiSetup, Item::Wifi, Item::Cloud};
-inline constexpr Item kMaintenanceItems[] = {Item::Back,      Item::FirmwareUpdate,
+inline constexpr Item kMaintenanceItems[] = {Item::Back,           Item::FirmwareUpdate,
                                              Item::Co2Calibration, Item::Co2Abc,
-                                             Item::TouchTest, Item::ResetSettings,
-                                             Item::FactoryReset};
+                                             Item::TouchTest,      Item::ResetSettings};
 inline constexpr int kMainCount = sizeof(kMainItems) / sizeof(kMainItems[0]);
 inline constexpr int kDisplayCount = sizeof(kDisplayItems) / sizeof(kDisplayItems[0]);
 inline constexpr int kNetworkCount = sizeof(kNetworkItems) / sizeof(kNetworkItems[0]);
@@ -182,8 +180,12 @@ int co2_face(int step);
 int pm25_face(int step);
 
 // Alert grade of a face: 0 below Unhealthy, 1 Unhealthy, 2 Very unhealthy,
-// 3 Hazardous. -1 (no level) gives -1.
+// 3 Hazardous. -1 (no level) gives -1. Used for PM2.5.
 int alert_grade(int face);
+
+// Alert grade of a CO2 level step: 0 up to To be avoided (2000 ppm), 1
+// Unhealthy, 2 Very unhealthy. -1 for no level (step 0).
+int co2_alert_grade(int step);
 
 // Alert grade last seen per metric.
 struct AlertState {
